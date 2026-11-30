@@ -9,6 +9,11 @@ dist/
 
 # Third-party programs (yt-dlp, FFmpeg, Deno) - fetched by prepare_vendor.py
 vendor/
+/.vendor.prepare.lock
+/.vendor.prepare.json
+/.vendor.prepare.json.*.tmp
+/.vendor.staging-*/
+/.vendor.previous-*/
 
 # Local data, state and logs
 data/

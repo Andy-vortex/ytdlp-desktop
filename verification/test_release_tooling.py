@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -337,6 +338,234 @@ class PrepareFromLock(Base):
         layout = gate.check_layout(stage, source_manifest=self.vendor / 'manifest.json')
         self.assertIn('avcodec-64.dll', layout['vendor_bin'])
         self.assertIn('FFmpeg N-140000-gbbbbbbbbbb', (stage / build.THIRD_PARTY).read_text(encoding='utf-8'))
+
+
+class AtomicPrepare(Base):
+    """Download failures precede every vendor mutation; rename failures retain a recoverable complete version."""
+
+    def snapshot(self):
+        return {path.relative_to(self.vendor).as_posix(): path.read_bytes() if path.is_file() else None
+                for path in self.vendor.rglob('*')} if self.vendor.exists() else None
+
+    def next_release(self):
+        return Release(ytdlp_tag='2026.11.30', ffmpeg_tag='autobuild-2026-11-30-18-18',
+                       ffmpeg_build='N-130000-gaaaaaaaaaa')
+
+    def seed(self):
+        self.prepare(Release())
+        (self.vendor / 'keep.txt').write_bytes(b'owner additional file')
+        (self.vendor / 'licenses' / 'python-packages').mkdir()
+        (self.vendor / 'licenses' / 'python-packages' / 'keep.txt').write_bytes(b'old additional licence')
+        (self.vendor / 'licenses' / 'custom').mkdir()
+        return self.snapshot()
+
+    def assert_no_transaction(self):
+        self.assertFalse(pv.transaction_path(self.vendor).exists())
+        self.assertFalse(list(self.work.glob('.vendor.staging-*')))
+        self.assertFalse(list(self.work.glob('.vendor.previous-*')))
+
+    def test_notice_failure_preserves_the_entire_previous_vendor_and_retry_succeeds(self):
+        before = self.seed()
+        release = self.next_release()
+        release.notices[0]['sha256'] = '0' * 64
+        with self.assertRaisesRegex(pv.PrepareError, 'SHA-256 mismatch'):
+            self.prepare(release)
+        self.assertEqual(self.snapshot(), before)
+        self.assert_no_transaction()
+        release.notices[0]['sha256'] = sha(release.notice_text)
+        self.prepare(release)
+        self.assertEqual((self.vendor / 'yt-dlp.exe').read_bytes(), release.ytdlp)
+        self.assertEqual((self.vendor / 'keep.txt').read_bytes(), before['keep.txt'])
+        self.assertEqual((self.vendor / 'licenses' / 'python-packages' / 'keep.txt').read_bytes(),
+                         before['licenses/python-packages/keep.txt'])
+        self.assertTrue((self.vendor / 'licenses' / 'custom').is_dir())
+        self.assert_no_transaction()
+
+    def test_first_prepare_notice_failure_leaves_no_vendor(self):
+        release = Release()
+        release.notices[0]['sha256'] = '0' * 64
+        with self.assertRaises(pv.PrepareError):
+            self.prepare(release)
+        self.assertIsNone(self.snapshot())
+        self.assert_no_transaction()
+
+    def test_tool_or_notice_network_failure_and_assembly_failure_preserve_old_vendor(self):
+        before = self.seed()
+        real_download = pv.download
+        for where in ('yt-dlp.exe', 'LICENSE.md', 'zlib_LICENSE.txt'):
+            def fail(url, destination, expected):
+                if Path(destination).name == where:
+                    raise OSError('simulated network outage')
+                return real_download(url, destination, expected)
+            with self.subTest(where=where), patch.object(pv, 'download', fail), self.assertRaises(pv.PrepareError):
+                self.prepare(self.next_release())
+            self.assertEqual(self.snapshot(), before)
+            self.assert_no_transaction()
+        with patch.object(pv, 'preserve_vendor_extras', side_effect=OSError('disk full')), \
+                self.assertRaises(pv.PrepareError):
+            self.prepare(self.next_release())
+        self.assertEqual(self.snapshot(), before)
+        self.assert_no_transaction()
+
+    def test_both_rename_failures_restore_old_vendor_and_first_install_is_retryable(self):
+        before = self.seed()
+        real_replace = pv.os.replace
+        for operation in ('backup', 'install'):
+            def fail(source, destination):
+                source, destination = Path(source), Path(destination)
+                if ((operation == 'backup' and source == self.vendor)
+                        or (operation == 'install' and source.name.startswith('.vendor.staging-'))):
+                    raise OSError('simulated locked directory')
+                return real_replace(source, destination)
+            with self.subTest(operation=operation), patch.object(pv.os, 'replace', fail), \
+                    self.assertRaises(pv.PrepareError):
+                self.prepare(self.next_release())
+            self.assertEqual(self.snapshot(), before)
+            self.assert_no_transaction()
+        shutil.rmtree(self.vendor)
+        with patch.object(pv.os, 'replace', fail), self.assertRaises(pv.PrepareError):
+            self.prepare(self.next_release())
+        self.assertIsNone(self.snapshot())
+        self.assert_no_transaction()
+        self.prepare(self.next_release())
+        self.assertEqual((self.vendor / 'yt-dlp.exe').read_bytes(), self.next_release().ytdlp)
+
+    def test_failed_rollback_and_failed_retry_never_delete_the_only_backup(self):
+        before = self.seed()
+        real_replace = pv.os.replace
+        def fail(source, destination):
+            if Path(destination) == self.vendor:
+                raise OSError('simulated failure both installing and restoring')
+            return real_replace(source, destination)
+        with patch.object(pv.os, 'replace', fail):
+            with self.assertRaisesRegex(pv.PrepareError, 'recovery also failed'):
+                self.prepare(self.next_release())
+            journal = json.loads(pv.transaction_path(self.vendor).read_text('utf-8'))
+            staging, previous = pv.transaction_folders(self.vendor, journal['token'])
+            backup = {path.relative_to(previous).as_posix(): path.read_bytes() if path.is_file() else None
+                      for path in previous.rglob('*')}
+            self.assertEqual(backup, before)
+            self.assertTrue(staging.is_dir())
+            with self.assertRaisesRegex(pv.PrepareError, 'could not be recovered'):
+                self.prepare(self.next_release())
+            self.assertEqual(pv.directory_id(previous), journal['old'])
+            self.assertEqual(pv.directory_id(staging), journal['new'])
+            self.assertEqual(len(list(self.work.glob('.vendor.previous-*'))), 1)
+        self.prepare(self.next_release())
+        self.assertEqual((self.vendor / 'keep.txt').read_bytes(), before['keep.txt'])
+        self.assertEqual((self.vendor / 'yt-dlp.exe').read_bytes(), self.next_release().ytdlp)
+        self.assert_no_transaction()
+
+    def test_commit_record_failure_rolls_back_and_interruption_after_commit_keeps_new_vendor(self):
+        before = self.seed()
+        real_write = pv.write_json_atomic
+        for after in (False, True):
+            def fail(path, data):
+                if Path(path) == pv.transaction_path(self.vendor) and data.get('committed'):
+                    if after:
+                        real_write(path, data)
+                        raise KeyboardInterrupt()
+                    raise OSError('commit record cannot be saved')
+                return real_write(path, data)
+            with self.subTest(after=after), patch.object(pv, 'write_json_atomic', fail):
+                if after:
+                    self.prepare(self.next_release())
+                    self.assertEqual((self.vendor / 'yt-dlp.exe').read_bytes(), self.next_release().ytdlp)
+                else:
+                    with self.assertRaises(pv.PrepareError):
+                        self.prepare(self.next_release())
+                    self.assertEqual(self.snapshot(), before)
+            self.assert_no_transaction()
+
+    def test_committed_cleanup_failure_is_not_rolled_back_or_clobbered_by_retry(self):
+        self.seed()
+        real_remove = pv.shutil.rmtree
+        def fail(path, *args, **kwargs):
+            if Path(path).name.startswith('.vendor.previous-'):
+                raise OSError('backup is busy')
+            return real_remove(path, *args, **kwargs)
+        with patch.object(pv.shutil, 'rmtree', fail):
+            self.prepare(self.next_release())
+            self.assertEqual((self.vendor / 'yt-dlp.exe').read_bytes(), self.next_release().ytdlp)
+            data = json.loads(pv.transaction_path(self.vendor).read_text('utf-8'))
+            self.assertTrue(data['committed'])
+            _staging, previous = pv.transaction_folders(self.vendor, data['token'])
+            with self.assertRaisesRegex(pv.PrepareError, 'backup cannot be cleaned'):
+                self.prepare(self.next_release())
+            self.assertEqual(pv.directory_id(previous), data['old'])
+        self.prepare(self.next_release())
+        self.assert_no_transaction()
+
+    def test_concurrent_preparer_and_recorder_leave_the_active_transaction_alone(self):
+        before = self.seed()
+        real_install = pv.install_vendor
+        attempted = []
+        def concurrent(staging, vendor, token):
+            staged_before = {path.relative_to(staging).as_posix(): path.read_bytes()
+                             for path in staging.rglob('*') if path.is_file()}
+            for callback in (lambda: self.prepare(self.next_release()), lambda: pv.record_local(vendor)):
+                with self.assertRaisesRegex(pv.PrepareError, 'another preparation'):
+                    callback()
+                attempted.append(True)
+            self.assertEqual(self.snapshot(), before)
+            self.assertEqual(staged_before, {path.relative_to(staging).as_posix(): path.read_bytes()
+                                            for path in staging.rglob('*') if path.is_file()})
+            return real_install(staging, vendor, token)
+        with patch.object(pv, 'install_vendor', concurrent):
+            self.prepare(self.next_release())
+        self.assertEqual(len(attempted), 2)
+        self.assert_no_transaction()
+
+    def test_foreign_directory_at_backup_name_is_never_removed(self):
+        self.seed()
+        token = uuid.uuid4().hex
+        staging, previous = pv.transaction_folders(self.vendor, token)
+        staging.mkdir()
+        expected_previous = pv.directory_id(self.vendor)
+        previous.mkdir()
+        (previous / 'foreign.txt').write_bytes(b'do not remove')
+        pv.write_json_atomic(pv.transaction_path(self.vendor),
+                             {'token': token, 'old': expected_previous,
+                              'new': pv.directory_id(staging), 'committed': False})
+        with self.assertRaisesRegex(pv.PrepareError, 'not the directory recorded'):
+            self.prepare(self.next_release())
+        self.assertEqual((previous / 'foreign.txt').read_bytes(), b'do not remove')
+        self.assertTrue(staging.is_dir())
+        self.assertTrue(pv.transaction_path(self.vendor).is_file())
+
+    def test_windows_case_aliases_do_not_copy_old_managed_licences_back(self):
+        self.seed()
+        old = self.vendor / 'licenses'
+        os.rename(old, self.vendor / 'renaming')
+        os.rename(self.vendor / 'renaming', self.vendor / 'Licenses')
+        old = self.vendor / 'Licenses' / 'notices'
+        os.rename(old, old.with_name('renaming'))
+        os.rename(old.with_name('renaming'), old.with_name('Notices'))
+        (old.with_name('Notices') / 'OLD.txt').write_bytes(b'obsolete')
+        (self.vendor / 'Licenses' / 'FFMPEG_OLD.txt').write_bytes(b'obsolete')
+        self.prepare(self.next_release())
+        self.assertFalse((self.vendor / 'licenses' / 'notices' / 'OLD.txt').exists())
+        self.assertFalse((self.vendor / 'licenses' / 'FFMPEG_OLD.txt').exists())
+        self.assertTrue((self.vendor / 'licenses' / 'python-packages' / 'keep.txt').is_file())
+        self.check_vendor()
+
+    def test_vendor_junction_is_rejected_before_resolving_its_target(self):
+        outside = self.work / 'external'
+        outside.mkdir()
+        (outside / 'keep.txt').write_bytes(b'external contents must not change')
+        made = subprocess.run(['cmd', '/c', 'mklink', '/J', str(self.vendor), str(outside)],
+                              capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        self.assertEqual(made.returncode, 0, made.stderr.decode(errors='replace'))
+        try:
+            for callback in (lambda: self.prepare(Release()), lambda: pv.record_local(self.vendor)):
+                with self.assertRaisesRegex(pv.PrepareError, 'link or non-directory'):
+                    callback()
+                self.assertEqual({path.name: path.read_bytes() for path in outside.iterdir()},
+                                 {'keep.txt': b'external contents must not change'})
+            self.assertTrue(self.vendor.is_dir())
+            self.assert_no_transaction()
+        finally:
+            os.rmdir(self.vendor)            # remove only the junction, never its target
 
 
 class RecordLocal(Base):
@@ -909,6 +1138,59 @@ class ReleaseZip(unittest.TestCase):
         self.assertEqual(build.zip_path('2.0.5'), build.BUILD / 'ytdlp-desktop-2.0.5-win64.zip')
 
 
+class BuildInputFingerprint(unittest.TestCase):
+    def setUp(self):
+        self.runner = load('run_tests_for_build_inputs', ROOT / 'verification' / 'run_tests.py')
+        self.work = Path(tempfile.mkdtemp(prefix='build-inputs-'))
+        self.addCleanup(shutil.rmtree, self.work, ignore_errors=True)
+        self.first, self.second = self.work / 'one', self.work / 'two'
+        for root in (self.first, self.second):
+            root.mkdir()
+            for name in self.runner.BUILD_INPUT_FILES:
+                (root / name).write_bytes(('original ' + name).encode())
+
+    def test_each_root_input_content_and_removal_changes_the_fingerprint(self):
+        before = self.runner.build_inputs_sha256(self.first)
+        self.assertEqual(before, self.runner.build_inputs_sha256(self.second))
+        for name in self.runner.BUILD_INPUT_FILES:
+            path = self.first / name
+            original = path.read_bytes()
+            with self.subTest(name=name):
+                path.write_bytes(original + b' changed')
+                self.assertNotEqual(before, self.runner.build_inputs_sha256(self.first))
+                path.unlink()
+                self.assertNotEqual(before, self.runner.build_inputs_sha256(self.first))
+                path.write_bytes(original)
+                self.assertEqual(before, self.runner.build_inputs_sha256(self.first))
+        (self.first / 'local-output.log').write_text('not a build input', encoding='utf-8')
+        self.assertEqual(before, self.runner.build_inputs_sha256(self.first))
+
+    def test_runner_rejects_inputs_changed_during_tests(self):
+        tests, state = self.work / 'verification', self.work / 'state'
+        tests.mkdir()
+        state.mkdir()
+        (tests / 'test_probe.py').write_text('print("passed")\n', encoding='utf-8')
+        report = self.work / 'report.json'
+        before = self.runner.build_inputs_sha256(self.first)
+        inputs_hash = self.runner.build_inputs_sha256
+        original = self.runner.run_selected
+        def run_then_change(*args):
+            result = original(*args)
+            (self.first / 'build.py').write_bytes(b'changed during the run')
+            return result
+        with patch.object(self.runner, 'VERIFICATION', tests), patch.object(self.runner, 'REPORT', report), \
+                patch.object(self.runner, 'LEAK_SIGNATURES', ()), \
+                patch.object(self.runner, 'real_state_dir', lambda: state), \
+                patch.object(self.runner, 'source_sha256', lambda: 'a' * 64), \
+                patch.object(self.runner, 'build_inputs_sha256', lambda: inputs_hash(self.first)), \
+                patch.object(self.runner, 'run_selected', run_then_change), contextlib.redirect_stdout(io.StringIO()):
+            code = self.runner.main([])
+        data = json.loads(report.read_text('utf-8'))
+        self.assertEqual(code, 1)
+        self.assertEqual(data['build_inputs_sha256'], before)
+        self.assertEqual([row['file'] for row in data['results'] if row['status'] == 'failed'], ['build_inputs'])
+
+
 class GateTestEvidence(unittest.TestCase):
     """(2.0.0 S1) Step 5 takes the pair "source report + exe report".  The pair is made here by run_tests.main with
     the very arguments build.py passes, over a throwaway test folder (one file per tier), then altered one way at a
@@ -934,9 +1216,16 @@ class GateTestEvidence(unittest.TestCase):
         cls.stage.mkdir()
         cls.exe = cls.stage / gate.EXE_NAME
         cls.exe.write_bytes(b'MZ staged exe')
+        cls.inputs = cls.work / 'inputs'
+        cls.inputs.mkdir()
+        for name in cls.runner.BUILD_INPUT_FILES:
+            (cls.inputs / name).write_bytes(('original ' + name).encode())
+        inputs_hash = cls.runner.build_inputs_sha256
         cls.patchers = [patch.object(cls.runner, name, value) for name, value in (
             ('VERIFICATION', tests), ('REPORT', cls.work / 'verify' / 'report.json'), ('LEAK_SIGNATURES', ()),
             ('VENDOR_MANIFEST', cls.work / 'manifest.json'),
+            ('source_sha256', lambda: sha(b'fake application sources')),
+            ('build_inputs_sha256', lambda: inputs_hash(cls.inputs)),
             ('real_state_dir', lambda: cls.work / 'real-state'))]
         for patcher in cls.patchers:
             patcher.start()
@@ -951,6 +1240,7 @@ class GateTestEvidence(unittest.TestCase):
                     for name in ('report-source.json', 'report-exe.json')}
         cls.record = cls.work / 'build.json'
         cls.record.write_text(json.dumps({'source_sha256': cls.runner.source_sha256(),
+                                          'build_inputs_sha256': cls.runner.build_inputs_sha256(),
                                           'exe_sha256': sha(cls.exe.read_bytes())}), encoding='utf-8')
 
     @classmethod
@@ -1092,6 +1382,42 @@ class GateTestEvidence(unittest.TestCase):
         with self.assertRaisesRegex(gate.GateError, 'report-source.json was produced with other tests'):
             self.gate(source=lambda data: data.pop('tests_sha256'))
         self.assertEqual(json.loads(self.good['report-source.json'])['tests_sha256'], self.runner.tests_sha256())
+
+    def test_changed_root_build_inputs_require_new_source_and_exe_reports(self):
+        for name in self.runner.BUILD_INPUT_FILES:
+            path = self.inputs / name
+            original = path.read_bytes()
+            try:
+                path.write_bytes(original + b' changed')
+                with self.subTest(name=name), self.assertRaisesRegex(
+                        gate.GateError, 'report-source.json was produced with other or unrecorded build inputs'):
+                    self.gate()
+            finally:
+                path.write_bytes(original)
+        self.gate()
+        for kind in ('source', 'exe'):
+            for value in (None, '0' * 64):
+                def change(data):
+                    if value is None:
+                        data.pop('build_inputs_sha256')
+                    else:
+                        data['build_inputs_sha256'] = value
+                with self.subTest(kind=kind, value=value), self.assertRaisesRegex(
+                        gate.GateError, f'report-{kind}.json was produced with other or unrecorded build inputs'):
+                    self.gate(**{kind: change})
+
+    def test_build_record_without_current_inputs_is_rejected(self):
+        for value in (None, '0' * 64):
+            record = json.loads(self.record.read_text('utf-8'))
+            if value is None:
+                record.pop('build_inputs_sha256')
+            else:
+                record['build_inputs_sha256'] = value
+            path = self.work / 'unbound-build.json'
+            path.write_text(json.dumps(record), encoding='utf-8')
+            with self.subTest(value=value), self.assertRaisesRegex(gate.GateError, 'build.json: build inputs'):
+                self.gate(record=path)
+        self.assertEqual(self.gate()['build_inputs'], self.runner.build_inputs_sha256())
 
     def test_the_report_roles_match_what_the_gate_takes(self):
         source, exe = (json.loads(self.good[name]) for name in ('report-source.json', 'report-exe.json'))

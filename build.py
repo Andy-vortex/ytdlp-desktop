@@ -9,14 +9,16 @@ One entry point that never downloads anything:
      (prepare_vendor.py --record-local); a difference from vendor.lock.json is only noted;
   2. unless --skip-tests: verification/run_tests.py --all must exit 0 (serial; it writes build/verify/report-source.json,
      which the gate needs: with --skip-tests that file must already hold a green serial --all run of these sources
-     and of these tests: its tests_sha256 must be that of verification/ and vendor/manifest.json now);
+     and of these tests: tests_sha256 binds verification/ and vendor/manifest.json, and build_inputs_sha256 binds
+     the root release scripts, dependency locks and icon);
   3. PyInstaller app.spec (onedir) into build/dist, work files in build/work;
   1b. (2.0.5) vendor/licenses/notices holds exactly the "notices" of vendor.lock.json, and each was written for the
      Python and package versions this build bundles;
   4. stage build/dist/YT-DLP下载器 as build/package-<version>/YT-DLP下载器 (an older stage is replaced, never merged;
      an older zip of this version is deleted); (2.0.5) complete the licence texts in _internal/vendor/licenses (the
      Python runtime's LICENSE.txt, the licence files of every package of requirements-lock.txt) and write
-     THIRD-PARTY.txt beside the exe; write build/package-<version>/build.json {source_sha256, exe_sha256, built};
+     THIRD-PARTY.txt beside the exe; write build/package-<version>/build.json
+     {source_sha256, build_inputs_sha256, exe_sha256, built};
      then build/dist and build/work are removed (best effort: a folder that cannot be removed is only noted);
   5. (2.0.0) verification/run_tests.py --only-tier exe --exe <staged exe> (build/verify/report-exe.json; until 1.8.1
      this ran every tier again, though only the tier exe reads the exe), then verification/verify_release.py, which
@@ -752,6 +754,7 @@ def main(argv=None) -> int:
     try:
         check_interpreter()
         run_tests = load_run_tests()
+        build_inputs = run_tests.build_inputs_sha256()
         version = run_tests.app_version()
         if not version:
             raise BuildError('APP_VERSION cannot be read from src/engine.py')
@@ -770,6 +773,8 @@ def main(argv=None) -> int:
 
         # 3. PyInstaller (the source hash is taken before the build and must not change during it)
         sources = run_tests.source_sha256()
+        if run_tests.build_inputs_sha256() != build_inputs:
+            raise BuildError('build inputs changed while the tests were running; build again')
         clock = time.monotonic()
         remove_folder(BUILD / 'dist' / APP_NAME)
         run([sys.executable, '-B', '-m', 'PyInstaller', ROOT / 'app.spec', '--noconfirm',
@@ -777,6 +782,8 @@ def main(argv=None) -> int:
         timings['pyinstaller'] = round(time.monotonic() - clock, 1)
         if run_tests.source_sha256() != sources:
             raise BuildError('src/*.py or app.spec changed during the build; build again')
+        if run_tests.build_inputs_sha256() != build_inputs:
+            raise BuildError('build inputs changed during the build; build again')
         dist = BUILD / 'dist' / APP_NAME
         if not (dist / f'{APP_NAME}.exe').is_file() or not (dist / '_internal').is_dir():
             raise BuildError(f'PyInstaller did not produce {dist}\\{APP_NAME}.exe with _internal\\')
@@ -799,6 +806,7 @@ def main(argv=None) -> int:
         say(f'{THIRD_PARTY} written ({notes["packages"]} Python packages, {notes["notices"]} notices)')
         exe = stage / f'{APP_NAME}.exe'
         record = {'version': version, 'source_sha256': sources, 'exe_sha256': file_sha256(exe),
+                  'build_inputs_sha256': build_inputs,
                   'built': datetime.datetime.now().astimezone().isoformat(timespec='seconds')}
         temporary = stale_record.with_name(f'build.json.{os.getpid()}.tmp')
         temporary.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding='utf-8')
@@ -824,6 +832,8 @@ def main(argv=None) -> int:
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise BuildError(f'the release record of {version} cannot be read ({error})')
         archive = zip_path(version)
+        if run_tests.build_inputs_sha256() != build_inputs:
+            raise BuildError('build inputs changed after staging; build again')
         digest = write_zip(stage, files, archive, zip_stamp(record['built']), privacy_needles())
         timings['zip'] = round(time.monotonic() - clock, 1)
         say(f'zip {archive} ({archive.stat().st_size / 1e6:.1f} MB, {len(files)} files), sha256 {digest}')

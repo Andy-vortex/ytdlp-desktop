@@ -38,6 +38,8 @@ written to build\\verify\\report.json:
   every file under verification/golden and verification/fixture, by relative path and content, then
   vendor/manifest.json; taken when the run starts -- the isolation check fails a run during which
   verification/ changes).
+  build_inputs_sha256 (relative names and contents of the release scripts, dependency locks and icon;
+  missing files have an explicit marker). A change during the run fails it as "build_inputs".
 The results are in the order of the selection whatever -j is, so a parallel report has the content of a serial one.
 (2.0.0) The release gate reads two copies of a report, written beside report.json only by serial runs without
 -k and --quick: report-source.json by a run of the tiers default and all without --exe and --only-tier;
@@ -71,6 +73,8 @@ VERIFICATION = ROOT / 'verification'
 REPORT = ROOT / 'build' / 'verify' / 'report.json'
 VENDOR_MANIFEST = ROOT / 'vendor' / 'manifest.json'
 TEST_DATA_FOLDERS = ('golden', 'fixture')      # under VERIFICATION: every file counts in tests_sha256
+BUILD_INPUT_FILES = ('build.py', 'install_release.py', 'prepare_vendor.py', 'requirements-build.txt',
+                     'requirements-lock.txt', 'vendor.lock.json', 'app.ico')
 # (2.0.0) the copies of report.json the release gate reads (see the docstring); beside REPORT
 SOURCE_REPORT_NAME = 'report-source.json'
 EXE_REPORT_NAME = 'report-exe.json'
@@ -191,6 +195,22 @@ def tests_sha256() -> str:
         digest.update(f'verification/{name}\0{file_sha256(VERIFICATION / name)}\n'.encode('utf-8'))
     manifest = file_sha256(VENDOR_MANIFEST) if VENDOR_MANIFEST.is_file() else 'missing'
     digest.update(f'vendor/manifest.json\0{manifest}\n'.encode('utf-8'))
+    return digest.hexdigest()
+
+
+def build_inputs_sha256(root=None) -> str:
+    """Release tooling and pinned inputs, independent of the checkout's location.
+
+    src/*.py and app.spec already belong to source_sha256; verification/ (including this runner and the
+    release gate) belongs to tests_sha256. Keep root-level scripts they import in this separate fingerprint.
+    A missing input is hashed explicitly so removing a file cannot reuse a previous report.
+    """
+    root = Path(root) if root is not None else ROOT
+    digest = hashlib.sha256()
+    for name in sorted(BUILD_INPUT_FILES):
+        path = root / name
+        content = file_sha256(path) if path.is_file() else 'missing'
+        digest.update(f'{name}\0{content}\n'.encode('utf-8'))
     return digest.hexdigest()
 
 
@@ -673,6 +693,7 @@ def main(argv=None) -> int:
     clock = time.monotonic()
     sources = source_sha256()
     tests_digest = tests_sha256()
+    build_inputs = build_inputs_sha256()
     real = real_state_dir()
     tree_before, state_before = snapshot_tree(), snapshot_state(real)
     leaks_before = {path for path in LEAK_SIGNATURES if path.exists()}
@@ -702,12 +723,19 @@ def main(argv=None) -> int:
                         'tail': [message], 'leftover_processes': []})
         print('sources ... failed\n      | ' + message)
 
+    if build_inputs_sha256() != build_inputs:
+        message = 'release scripts, dependency locks or app.ico changed while the tests were running; run again'
+        results.append({'file': 'build_inputs', 'tier': 'default', 'status': 'failed', 'seconds': 0.0,
+                        'tail': [message], 'leftover_processes': []})
+        print('build_inputs ... failed\n      | ' + message)
+
     count = {status: sum(1 for result in results
-                         if result['status'] == status and result['file'] not in ('isolation', 'sources'))
+                         if result['status'] == status and result['file'] not in ('isolation', 'sources', 'build_inputs'))
              for status in ('passed', 'failed', 'skipped')}
     failed = [result['file'] for result in results if result['status'] == 'failed']
     not_run = [f'{path.name} ({tier})' for path, tier in tests if (path, tier) not in selected]
     report = {'app_version': app_version(), 'source_sha256': sources, 'tests_sha256': tests_digest,
+              'build_inputs_sha256': build_inputs,
               'exe': {'path': str(exe), 'sha256': file_sha256(exe)} if exe else None,
               'tiers': tiers, 'filter': options.k or None, 'not_run': not_run,
               'started': started, 'finished': now(), 'results': results,

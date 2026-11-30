@@ -17,11 +17,15 @@ vendor.lock.json, the licence texts of libraries built into the Python runtime a
 licence file of their own (OpenSSL, libffi, curl_cffi's curl stack, lxml's libxml2, ...), are downloaded by URL and
 SHA-256 into vendor/licenses/notices; --update keeps them as they are.  The licence files of the Python packages
 themselves are collected by build.py from the installed distributions, at every build.
+Tools and notices are assembled and checked before replacing vendor. A native byte lock serializes preparation and
+--record-local; a sibling journal and identified backup recover an interrupted directory swap on the next run.
+Unrelated files in vendor are retained. Failed downloads leave the previous vendor untouched.
 Standard library only.
 """
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import datetime
 import hashlib
 import json
@@ -29,10 +33,12 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
 import urllib.request
+import uuid
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
@@ -263,8 +269,6 @@ def copy_member(archive: zipfile.ZipFile, member: zipfile.ZipInfo, destination: 
 
 def assemble(tools: list, cache: Path, staging: Path) -> list:
     """Download (or reuse) every pinned file and build the complete new vendor content in ``staging``."""
-    if staging.exists():
-        shutil.rmtree(staging)
     (staging / 'bin').mkdir(parents=True)
     (staging / 'licenses').mkdir()
     manifest = []
@@ -326,80 +330,213 @@ def remove_leftovers(vendor: Path) -> list:
     return removed
 
 
-def install_vendor(staging: Path, vendor: Path, manifest: list) -> None:
-    """Replace yt-dlp.exe, the whole of bin/ and the tool licences in vendor/; the manifest is written last.
+def checked_vendor_path(vendor: Path) -> Path:
+    """Check the supplied final component before resolve() can hide a junction to another directory."""
+    path = Path(vendor).absolute()
+    if os.path.lexists(path):
+        directory_id(path)
+    return path.resolve()
 
-    Anything else in vendor/ stays (vendor/licenses/notices is replaced by install_notices).  An old bin/ is replaced
-    as a whole, so DLLs
-    of an older FFmpeg cannot remain beside the new ones.
+
+@contextmanager
+def vendor_lock(vendor: Path):
+    """One preparer/recorder per vendor directory, including downloads and recovery.
+
+    The inert lock file stays in the parent: unlinking it after unlock could let a third process lock a different
+    file while a second process holds the old one. Windows releases the byte lock even when a process is killed.
     """
-    vendor.mkdir(exist_ok=True)
-    (vendor / 'licenses').mkdir(exist_ok=True)
-    old_bin = vendor / f'bin.old-{os.getpid()}'
-    if (vendor / 'bin').exists():
+    import msvcrt
+    vendor = checked_vendor_path(vendor)
+    vendor.parent.mkdir(parents=True, exist_ok=True)
+    with (vendor.parent / f'.{vendor.name}.prepare.lock').open('a+b') as handle:
+        handle.seek(0)
         try:
-            os.replace(vendor / 'bin', old_bin)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError as error:
-            raise PrepareError(f'vendor/bin cannot be replaced ({error}); close every program that uses it and run '
-                               'prepare_vendor.py again. vendor/ was not changed.')
-    manifest_path = vendor / 'manifest.json'
-    previous_manifest = manifest_path.read_bytes() if manifest_path.is_file() else None
-    if manifest_path.exists():
-        manifest_path.unlink()              # an interrupted run must not look complete
+            raise PrepareError(f'another preparation of {vendor.name} is in progress; try again when it ends') from error
+        try:
+            yield
+        finally:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def directory_id(path: Path):
+    """Identity survives a rename. Never manage a link/junction or a path we cannot identify."""
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise PrepareError(f'refusing to manage a link or non-directory: {path}')
+    if not info.st_ino:
+        raise PrepareError(f'cannot identify the directory: {path}')
+    return [info.st_dev, info.st_ino]
+
+
+def transaction_path(vendor: Path) -> Path:
+    return vendor.parent / f'.{vendor.name}.prepare.json'
+
+
+def transaction_folders(vendor: Path, token: str) -> tuple:
+    return (vendor.parent / f'.{vendor.name}.staging-{token}',
+            vendor.parent / f'.{vendor.name}.previous-{token}')
+
+
+def require_directory(path: Path, identity) -> None:
+    if identity is None or directory_id(path) != identity:
+        raise PrepareError(f'{path.name} is not the directory recorded by this preparation; left untouched')
+
+
+def recover_vendor(vendor: Path) -> bool:
+    """Under vendor_lock: restore an uncommitted swap, or finish cleanup of a committed one.
+
+    The journal only names a random token; paths are derived beside vendor. Directory identities ensure recovery
+    cannot remove an unrelated directory occupying one of those names. A failed recovery leaves the journal and
+    the only complete backup in place for the next retry. False means committed backup cleanup needs another try.
+    """
+    journal = transaction_path(vendor)
+    if not journal.exists():
+        return True
     try:
-        shutil.move(str(staging / 'bin'), str(vendor / 'bin'))
+        data = json.loads(journal.read_text(encoding='utf-8'))
+        identity = lambda value: (isinstance(value, list) and len(value) == 2
+                                  and all(type(item) is int and item >= 0 for item in value) and value[1] > 0)
+        valid = (isinstance(data, dict) and set(data) == {'token', 'old', 'new', 'committed'}
+                 and isinstance(data['token'], str) and re.fullmatch(r'[0-9a-f]{32}', data['token'])
+                 and type(data['committed']) is bool and identity(data['new'])
+                 and (data['old'] is None or identity(data['old'])))
+    except (OSError, ValueError, KeyError, TypeError):
+        valid = False
+    if not valid:
+        raise PrepareError(f'{journal.name} is not a valid preparation record; no directory was changed')
+    staging, previous = transaction_folders(vendor, data['token'])
+    if data['committed']:
+        require_directory(vendor, data['new'])
+        if os.path.lexists(staging):
+            raise PrepareError(f'{staging.name} unexpectedly exists; left untouched')
+        if os.path.lexists(previous):
+            require_directory(previous, data['old'])
+            try:
+                shutil.rmtree(previous)
+            except OSError as error:
+                say(f'note: preparation committed; backup cleanup pending ({previous.name}: {error})')
+                return False
+    else:
+        if os.path.lexists(previous):
+            require_directory(previous, data['old'])
+            if os.path.lexists(vendor):
+                require_directory(vendor, data['new'])
+                if os.path.lexists(staging):
+                    raise PrepareError(f'{staging.name} unexpectedly exists; backup kept for recovery')
+                os.replace(vendor, staging)
+            os.replace(previous, vendor)
+        elif data['old'] is not None:
+            require_directory(vendor, data['old'])
+        elif os.path.lexists(vendor):
+            require_directory(vendor, data['new'])
+            if os.path.lexists(staging):
+                raise PrepareError(f'{staging.name} unexpectedly exists; left untouched')
+            os.replace(vendor, staging)
+        if os.path.lexists(staging):
+            require_directory(staging, data['new'])
+            shutil.rmtree(staging)
+    try:
+        journal.unlink()
     except OSError as error:
-        if old_bin.exists() and not (vendor / 'bin').exists():
-            os.replace(old_bin, vendor / 'bin')
-            if previous_manifest is not None:
-                manifest_path.write_bytes(previous_manifest)
-        raise PrepareError(f'the new vendor/bin could not be moved into place ({error}); vendor/ was left as it was.')
-    # From here on build.py's hash check notices any half-finished state (the manifest is written last).
-    shutil.copyfile(staging / 'yt-dlp.exe', vendor / 'yt-dlp.exe')
-    for path in (vendor / 'licenses').iterdir():
-        if path.is_file() and path.name.startswith(LICENSE_PREFIXES):
-            path.unlink()
-    for path in (staging / 'licenses').iterdir():
-        shutil.copyfile(path, vendor / 'licenses' / path.name)
-    for name in remove_leftovers(vendor):
-        say(f'removed download leftover vendor/{name}')
-    if old_bin.exists():
-        shutil.rmtree(old_bin, ignore_errors=True)
-        if old_bin.exists():
-            say(f'note: could not delete {old_bin.name} completely; it is not used, delete it later')
-    write_json_atomic(manifest_path, manifest)
+        if not data['committed']:
+            raise
+        say(f'note: preparation committed; record cleanup pending ({journal.name}: {error})')
+        return False
+    return True
 
 
-def install_notices(notices: list, vendor: Path, cache: Path) -> None:
-    """(2.0.5) vendor/licenses/notices holds exactly the pinned notice texts (downloaded or reused from the cache,
-    each checked against its SHA-256); the folder is rebuilt beside it and then swapped in."""
-    staging = cache / f'notices-{os.getpid()}'
-    shutil.rmtree(staging, ignore_errors=True)
-    staging.mkdir(parents=True)
+def preserve_vendor_extras(vendor: Path, staging: Path) -> None:
+    """Keep the old non-tool files, as before; replace tools, tool licences and notices, and omit old downloads."""
+    if not vendor.exists():
+        return
+    directory_id(vendor)
+    for path in vendor.rglob('*'):
+        relative = path.relative_to(vendor)
+        parts = tuple(part.lower() for part in relative.parts)
+        if parts[0] in ('bin', 'yt-dlp.exe', 'manifest.json') or parts[:2] == ('licenses', NOTICES):
+            continue
+        info = path.lstat()
+        if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise PrepareError(f'refusing to copy a link or junction: {path}')
+        if path.is_file() and (path.suffix.lower() in ('.zip', '.part')
+                               or (len(parts) == 2 and parts[0] == 'licenses'
+                                   and path.name.lower().startswith(LICENSE_PREFIXES))):
+            continue
+        target = staging / relative
+        if path.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target)
+
+
+def install_vendor(staging: Path, vendor: Path, token: str) -> None:
+    """Commit a fully prepared directory under the lock; roll back if either rename or the commit record fails."""
+    expected, previous = transaction_folders(vendor, token)
+    if staging != expected or os.path.lexists(previous) or transaction_path(vendor).exists():
+        raise PrepareError('preparation paths are already in use; nothing was replaced')
+    data = {'token': token, 'old': directory_id(vendor) if os.path.lexists(vendor) else None,
+            'new': directory_id(staging), 'committed': False}
+    write_json_atomic(transaction_path(vendor), data)
     try:
-        if notices:
-            say(f'notices: {len(notices)} licence texts')
-        for notice in notices:
-            source = download(notice['url'], cache / NOTICES / notice['destination'], notice['sha256'])
-            shutil.copyfile(source, staging / notice['destination'])
-        folder = vendor / 'licenses' / NOTICES
-        (vendor / 'licenses').mkdir(parents=True, exist_ok=True)
-        if folder.exists():
-            shutil.rmtree(folder)
-        shutil.move(str(staging), str(folder))
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        if data['old'] is not None:
+            os.replace(vendor, previous)
+        os.replace(staging, vendor)
+        write_json_atomic(transaction_path(vendor), {**data, 'committed': True})
+    except BaseException as error:
+        try:
+            committed = json.loads(transaction_path(vendor).read_text(encoding='utf-8')).get('committed') is True
+            recover_vendor(vendor)
+        except BaseException as recovery:
+            raise PrepareError(f'preparation interrupted ({error}); recovery also failed ({recovery}). '
+                               f'Keep {transaction_path(vendor).name} and {previous.name}; retry preparation.') from error
+        if committed:
+            say('preparation committed; the interruption happened after the commit record was saved')
+            return
+        raise
+    recover_vendor(vendor)                   # cleanup failure leaves a committed journal, never rolls back
+
+
+def assemble_notices(notices: list, staging: Path, cache: Path) -> None:
+    folder = staging / 'licenses' / NOTICES
+    folder.mkdir()
+    if notices:
+        say(f'notices: {len(notices)} licence texts')
+    for notice in notices:
+        source = download(notice['url'], cache / NOTICES / notice['destination'], notice['sha256'])
+        shutil.copyfile(source, folder / notice['destination'])
 
 
 def prepare(tools: list, vendor: Path = VENDOR, cache: Path = CACHE, notices=()) -> list:
-    staging = cache / f'staging-{os.getpid()}'
-    try:
-        manifest = assemble(tools, cache, staging)
-        install_vendor(staging, vendor, manifest)
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
-    install_notices(list(notices), vendor, cache)
-    return manifest
+    vendor, cache = checked_vendor_path(vendor), Path(cache).resolve()
+    with vendor_lock(vendor):
+        try:
+            recovered = recover_vendor(vendor)
+        except OSError as error:
+            raise PrepareError(f'previous preparation could not be recovered ({error}); keep its record and backup and retry') from error
+        if not recovered:
+            raise PrepareError('the previous preparation committed but its backup cannot be cleaned up; close files and retry')
+        token = uuid.uuid4().hex
+        staging, _previous = transaction_folders(vendor, token)
+        staging.mkdir()                      # exclusive; never remove another preparer's staging directory
+        identity = directory_id(staging)
+        try:
+            manifest = assemble(tools, cache, staging)
+            assemble_notices(list(notices), staging, cache)
+            preserve_vendor_extras(vendor, staging)
+            write_json_atomic(staging / 'manifest.json', manifest)
+            install_vendor(staging, vendor, token)
+            return manifest
+        except OSError as error:
+            raise PrepareError(f'vendor preparation failed ({error}); retry after closing files in vendor') from error
+        finally:
+            # A recovery failure owns both directories until the next retry. Never delete its unique backup/stage.
+            if not transaction_path(vendor).exists() and os.path.lexists(staging):
+                require_directory(staging, identity)
+                shutil.rmtree(staging)
 
 
 # ------------------------------------------------------------------ --record-local
@@ -446,6 +583,14 @@ def mixed_dll_versions(files) -> list:
 
 
 def record_local(vendor: Path = VENDOR) -> list:
+    vendor = checked_vendor_path(vendor)
+    with vendor_lock(vendor):
+        if not recover_vendor(vendor):
+            raise PrepareError('previous preparation cleanup is pending; close files and retry')
+        return _record_local(vendor)
+
+
+def _record_local(vendor: Path) -> list:
     """Record the files now in vendor/ into vendor/manifest.json; never downloads.
 
     For a vendor/ prepared by an older prepare_vendor.py (its manifest has no file list).  yt-dlp.exe must still be

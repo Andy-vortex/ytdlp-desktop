@@ -22,7 +22,8 @@ check and cannot pass on stale evidence:
      and all, that lists every test file of those tiers that exists now; build\\verify\\report-exe.json, a serial run
      without -k / --quick with --exe = the staged exe, that lists every test file of the tier exe, each one passed
      (not skipped).  In both: every result passed or skipped, app_version APP_VERSION, source_sha256 = the sources
-     now, tests_sha256 = the tests now; the exe report's exe sha256 = the staged exe.  (Before
+     now, tests_sha256 = the tests now, build_inputs_sha256 = the root release scripts, dependency locks and icon
+     now (also required in build.json); the exe report's exe sha256 = the staged exe.  (Before
      2.0.0 one report.json had to hold a run of every tier against the exe; only the exe tier reads VERIFY_EXE, so
      the other files ran twice on the same sources.)  build\\package-<version>\\build.json
      ties the staged exe to the same sources.  (2.0.1) The message-key evidence of 1.8.0 (msg_guard, pending_keys)
@@ -506,8 +507,8 @@ def _read_report(path: Path, command: str) -> dict:
     return report
 
 
-def _check_report(report: dict, name: str, sources: str, tiers_needed, expected_files, tests=None) -> list:
-    """The checks both reports share; returns the results.  ``tests``: run_tests.tests_sha256() now."""
+def _check_report(report: dict, name: str, sources: str, tiers_needed, expected_files, tests=None, inputs=None) -> list:
+    """The checks both reports share; tests and inputs are the current test and build-input fingerprints."""
     check(report.get('filter') is None, f'{name} is a partial run (-k {report.get("filter")!r})')
     check(not report.get('quick'), f'{name} is a --quick run')
     check(report.get('jobs') == 1, f'{name} is a parallel run (-j {report.get("jobs")!r}); the gate takes serial runs')
@@ -523,6 +524,9 @@ def _check_report(report: dict, name: str, sources: str, tiers_needed, expected_
     check(tests is not None and report.get('tests_sha256') == tests,
           f'{name} was produced with other tests or vendor files (tests_sha256 differs from verification/ and '
           'vendor/manifest.json now); run the tests again')
+    check(inputs is not None and report.get('build_inputs_sha256') == inputs,
+          f'{name} was produced with other or unrecorded build inputs (release scripts, dependency locks, app.ico); '
+          'run the serial tests again')
     results = report.get('results') or []
     check(results, f'{name} has no results')
     bad = [f'{item.get("file")} ({item.get("status")})' for item in results
@@ -543,16 +547,17 @@ def check_evidence(stage: Path, run_tests, source_report=None, exe_report=None, 
     build_record = Path(build_record) if build_record is not None else BUILD_RECORD
     sources = run_tests.source_sha256()
     tests_digest = run_tests.tests_sha256()
+    inputs_digest = run_tests.build_inputs_sha256()
     exe_hash = file_sha256(stage / EXE_NAME)
     tests = run_tests.discover()
     source = _read_report(source_report, 'run_tests.py --all')
     check(source.get('exe') is None and not source.get('only_tier'),
           f'{source_report.name} must be a run of the sources (no --exe, no --only-tier)')
     _check_report(source, source_report.name, sources, ('default', 'all'),
-                  [path.name for path, tier in tests if tier in ('default', 'all')], tests_digest)
+                  [path.name for path, tier in tests if tier in ('default', 'all')], tests_digest, inputs_digest)
     exe = _read_report(exe_report, 'run_tests.py --only-tier exe --exe <staged exe>')
     exe_results = _check_report(exe, exe_report.name, sources, ('exe',),
-                                [path.name for path, tier in tests if tier == 'exe'], tests_digest)
+                                [path.name for path, tier in tests if tier == 'exe'], tests_digest, inputs_digest)
     check((exe.get('exe') or {}).get('sha256') == exe_hash, f'{exe_report.name} was produced with another exe '
                                                             '(exe.sha256 differs from the staged exe)')
     exe_skipped = [item.get('file') for item in exe_results
@@ -562,7 +567,10 @@ def check_evidence(stage: Path, run_tests, source_report=None, exe_report=None, 
     record = json.loads(build_record.read_text(encoding='utf-8'))
     check(record.get('source_sha256') == sources, 'build.json: the staged exe was built from other sources')
     check(record.get('exe_sha256') == exe_hash, 'build.json: the staged exe is not the one build.py staged')
-    return {'report': source, 'exe_report': exe, 'record': record, 'sources': sources, 'exe_hash': exe_hash}
+    check(record.get('build_inputs_sha256') == inputs_digest,
+          'build.json: build inputs changed or were not recorded; run build.py again')
+    return {'report': source, 'exe_report': exe, 'record': record, 'sources': sources, 'exe_hash': exe_hash,
+            'build_inputs': inputs_digest}
 
 
 def load_run_tests():
@@ -640,6 +648,7 @@ def main(argv=None) -> int:
             'exe': {'path': str(exe), 'size': exe.stat().st_size, 'sha256': evidence['exe_hash']},
             'folder': {'path': str(stage), 'size': size, 'files': count},
             'source_sha256': evidence['sources'], 'built': evidence['record'].get('built'),
+            'build_inputs_sha256': evidence['build_inputs'],
             'components': components, 'yt-dlp_bundled_sha256': layout['yt-dlp_sha256'],
             'time_to_window': gui['time_to_window'], 'self_test_seconds': sandboxed['_seconds'],
             'download_smoke': smoke,
