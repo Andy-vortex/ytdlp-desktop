@@ -437,7 +437,8 @@ def build_command(url, options, temp=True):
             command += ['-P', 'thumbnail:' + str(work)]
     command += ['-o', naming.output_template(naming.video_scope(preset, options.resolution)),
                 '--progress-template', 'download:__GUI_PROGRESS__%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress.status)s',
-                '--print', 'before_dl:__GUI_TITLE__%(title)j',
+                '--print', ('before_dl:__GUI_TITLE__%(.{title,filename})j' if preset.kind == 'video'
+                            else 'before_dl:__GUI_TITLE__%(title)j'),
                 '--print', MEDIA_PRINT,
                 '--print', 'after_move:__GUI_FILE__%(filepath)j']
     if options.archive_root:
@@ -1185,6 +1186,8 @@ class Runner:
         # Whether the engine's own sealed before_dl line (the title) came for the running item:
         # its "already downloaded" line comes after it, never before.
         self._at_download = False
+        self._video_stems = set()  # absolute work stems observed in the sealed before_dl marker
+        self._video_sources = set()
         # Per item (1.7.0): the HTTP 429 retries used so far, shared by the item's main run and its
         # reruns (_cooled); the media ids the engine reported (media lines), for the clean-up of
         # what -k kept (_discard_subtitles); the files that were the preset's finished files in the
@@ -1288,6 +1291,17 @@ class Runner:
 
         try:
             item = self._current
+            if kind == 'title' and isinstance(value, dict) and isinstance(value.get('title'), str):
+                if item is not None and getattr(item.preset, 'kind', None) == 'video':
+                    filename = value.get('filename')
+                    if isinstance(filename, str) and os.path.isabs(filename):
+                        stem = Path(filename).with_suffix('')
+                        self._video_stems.add(_normal(stem))
+                        self._video_sources.add(_normal(filename))
+                        if self._work is not None:
+                            self._video_stems.add(_normal(Path(self._work) / stem.name))
+                            self._video_sources.add(_normal(Path(self._work) / Path(filename).name))
+                value = value['title']
             if kind == 'log' and isinstance(value, str):
                 if _cookie_echo(value, self._uses_cookies()):
                     # Never the line itself: it repeats a line of the cookies file.
@@ -1651,6 +1665,19 @@ class Runner:
             except (OSError, ValueError):
                 continue
 
+    def _observed_work(self, item, path, match):
+        """Video cleanup may use only a work stem the sealed before_dl marker reported."""
+        if getattr(item.preset, 'kind', None) != 'video':
+            return True
+        stem = Path(path).parent / os.path.basename(path)[:match.end(1) + 1]
+        return _normal(stem) in self._video_stems
+
+    @staticmethod
+    def _cleanup_file(path):
+        """A real file with no linked ancestor; cleanup never crosses a junction."""
+        path = Path(path)
+        return path.is_file() and not any(_is_link(part) for part in (path, *path.parents))
+
     def _discard_kept(self, item, folder, files):
         """Remove what -k kept of a new download for an item that ran with -k from the start
         (_keep_early) but for which the engine downloaded afresh instead of converting the older
@@ -1673,10 +1700,15 @@ class Runner:
                 match = _WORK_MEDIA.search(name)
                 if not match or path in self._existing or path in reported or not _belongs_to(match.group(1), link_id):
                     continue
+                if not self._observed_work(item, path, match):
+                    continue
+                if (getattr(item.preset, 'kind', None) == 'video' and path not in self._video_sources
+                        and not _FORMAT_PART.search(name)):
+                    continue
                 extension = '.' + match.group(2).lower()
                 if extension not in MEDIA_EXTENSIONS or (extension in finals and not _FORMAT_PART.search(name)):
                     continue
-                if os.path.isfile(path) and not _is_link(path):
+                if self._cleanup_file(path):
                     os.remove(path)
             except (OSError, ValueError):
                 continue
@@ -1702,7 +1734,9 @@ class Runner:
                     tag = match.group(1).lower()
                     if tag not in ids and not _belongs_to(tag, link_id):
                         continue
-                    if os.path.isfile(path) and not _is_link(path):
+                    if not self._observed_work(item, path, match):
+                        continue
+                    if self._cleanup_file(path):
                         os.remove(path)
                 except (OSError, ValueError):
                     continue
@@ -1740,12 +1774,14 @@ class Runner:
                 tag = match.group(1).lower()
                 if tag not in ids and not _belongs_to(tag, link_id):
                     continue
-                if os.path.isfile(path) and not _is_link(path):
+                if not self._observed_work(item, path, match):
+                    continue
+                if self._cleanup_file(path):
                     os.remove(path)
             except (OSError, ValueError):
                 continue
 
-    def _discard_unfinished(self, item, files):
+    def _discard_unfinished(self, item, files, folder=None):
         """(1.7.0, v-core-3-c3-stop-leaves-temp-mkv) For an item with -k that converted the older file
         of its link in place (self._source) and then did not deliver (a Stop or a failure): remove the
         preset's file the conversion had begun beside the older file, e.g. 'Title [id].mkv' beside
@@ -1753,19 +1789,30 @@ class Runner:
         Left there, the next run of the link would take it as the finished file and keep it as it is
         (_kept).  Only the names the conversion gives (the older file's name with the preset's
         extensions), only files that were not in the output folder before the item (self._existing)
-        and that the item did not report.  Never through a link; never raises."""
+        and that the item did not report. A video downloaded afresh has no _source: its scoped
+        working media need the same cleanup. Its partials and completed format streams remain
+        available for resuming. Never through a link; never raises."""
         try:
-            source = Path(self._source)
             reported = {_normal(path) for path in files}
             if item.path:
                 reported.add(_normal(item.path))
-            for extension in _final_extensions(item.preset):
-                made = source.with_suffix(extension)
+            candidates = []
+            if self._source is not None:
+                source = Path(self._source)
+                candidates = [source.with_suffix(extension) for extension in _final_extensions(item.preset)
+                              if source.suffix.lower() != extension]
+            elif folder is not None and getattr(item.preset, 'kind', None) == 'video':
+                for filename in self._video_sources:
+                    source = Path(filename)
+                    if _normal(source.parent) == _normal(folder):
+                        candidates.append(source)
+                        candidates += [source.with_suffix(extension) for extension in _final_extensions(item.preset)]
+            for made in candidates:
                 key = _normal(made)
-                if key == _normal(source) or key in self._existing or key in reported:
+                if key in self._existing or key in reported:
                     continue
                 try:
-                    if made.is_file() and not _is_link(made):
+                    if self._cleanup_file(made):
                         os.remove(made)
                 except OSError:
                     continue
@@ -1953,6 +2000,8 @@ class Runner:
                 self._covers, self._cover_folders = [], set()
                 self._kept = None
                 self._source, self._keep_source, self._at_download = None, False, False
+                self._video_stems = set()
+                self._video_sources = set()
                 self._keep_early = False
                 self._drop_filter_config()      # (an earlier item that ended before its own clean-up)
                 self._rate_attempt, self._media_ids, self._present, self._filters = 0, [], {}, []
@@ -2136,11 +2185,13 @@ class Runner:
                     # a Stop or a failure the file would be there before the retry (self._existing),
                     # which with -k would never remove it; the retry fetches the subtitles again.
                     self._discard_subtitles(item, effective.output)
-                if self._keep_source and self._source is not None and (result != 0 or self.cancelled.is_set()) \
+                if (self._keep_source or getattr(item.preset, 'kind', None) == 'video') \
+                        and (result != 0 or self.cancelled.is_set()) \
                         and not self._finished_here(item, files, first_file):
                     # (1.7.0, v-core-3-c3-stop-leaves-temp-mkv) Stopped or failed while converting the
-                    # older file in place: the half-made file would pass for finished on the next run.
-                    self._discard_unfinished(item, files)
+                    # older file in place, or processing a new scoped video: a half-made file would
+                    # pass for finished on the next run.
+                    self._discard_unfinished(item, files, effective.output)
                 # (same finding) Whatever the outcome: ffmpeg's '<work name>.temp.mkv' and the like.
                 self._discard_intermediates(item, effective.output)
                 if result == 0 and not self.cancelled.is_set():

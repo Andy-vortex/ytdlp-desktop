@@ -22,6 +22,7 @@ the unit checks of the same fixes run in the same file.
 import _sandbox
 from functools import partial
 import hashlib
+import io
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -325,6 +326,23 @@ class RerunRateLimitTests(EngineCase):
                                          Options(out, formats.by_id('video_mp4').id, naming='title_id', batch_safe=False))
         older = snapshot(out)
         self.assertEqual([Path(name).suffix for name in older], ['.mp4'], older)
+        # Keep the real MP4 -> MP3 sequence: the scoped video source is left alone and
+        # the audio request fetches its own source, so this case needs no -k rerun.
+        self.handler.hits.clear()
+        self.handler.rules = {'/x.html': ['302:/a.html', 429]}
+        self.run_links([self.base + '/x.html'], Options(out, 'audio_mp3', batch_safe=False))
+        self.assertEqual(self.done()['success'], 1, self.logs())
+        self.assertEqual(self.requests('/x.html'), 1)
+        self.assertEqual(self.waits, [])
+        for name, value in older.items():
+            self.assertEqual(snapshot(out).get(name), value, 'the scoped MP4 is unchanged')
+        # Separately retain the legacy audio-source case that must enter the -k rerun.
+        legacy = self.root / 'keep-legacy'
+        legacy.mkdir()
+        old_name = next(iter(older))
+        shutil.copyfile(out / old_name, legacy / old_name.replace(' [mp4-best]', ''))
+        out, older = legacy, snapshot(legacy)
+        self.events = []
         self.handler.hits.clear()
         self.handler.rules = {'/x.html': ['302:/a.html', 429]}
         Runner.reset_pacing()
@@ -470,8 +488,9 @@ class KeepLeavesNoSubtitleTests(EngineCase):
         out.mkdir(parents=True)
         owner = ['Mine [subs-1].en.vtt', 'Mine [subs-1].mp4', 'notes.vtt']
         removed = ['Artist - Song [subs-1].en.vtt', 'Artist - Song [subs-1].zh-Hans.srt', 'Clip [a-1].en.ass',
-                   'Old [older].en.vtt']
-        kept = ['Artist - Song [other].en.vtt', 'Artist - Song [subs-1].mkv', 'Artist - Song.mkv', 'X [subs-1].txt']
+                   'Older [older].en.vtt']
+        kept = ['Artist - Song [other].en.vtt', 'Artist - Song [subs-1].mkv', 'Artist - Song.mkv', 'X [subs-1].txt',
+                'Old [older].en.vtt']  # Same id with an unobserved title is not this attempt's subtitle.
         for name in owner:
             (out / name).write_bytes(b'owner')
         runner = Runner(self.emit)
@@ -481,6 +500,8 @@ class KeepLeavesNoSubtitleTests(EngineCase):
         runner._media_ids = ['a-1']
         runner._source = str(out / 'Older [older].mp4')
         item = engine.QueueItem(1, 'http://127.0.0.1/subs.html', Options(out, formats.by_id('video_mkv').id, subtitles=True))
+        runner._video_stems = {engine._normal(out / name) for name in
+                               ('Artist - Song [subs-1]', 'Clip [a-1]', 'Older [older]')}
         runner._discard_subtitles(item, out)
         self.assertEqual(media_files(out), sorted(owner + kept))
 
@@ -532,11 +553,14 @@ class KeepLeavesNoIntermediateTests(EngineCase):
 
     def test_a_stopped_or_failed_item_leaves_no_temporary_file(self):
         link = self.base + '/subs.html'
-        for outcome in ('stop', 'fail'):
-            with self.subTest(outcome=outcome):
-                out = self.root / ('temp-' + outcome)
+        for outcome, same_work_name in (('stop', False), ('fail', False), ('stop', True), ('fail', True)):
+            with self.subTest(outcome=outcome, same_work_name=same_work_name):
+                out = self.root / f'temp-{outcome}-{same_work_name}'
                 Runner(lambda *_: None).download([link], Options(out, formats.by_id('video_mp4').id, naming='title_id',
                                                                  batch_safe=False))
+                if same_work_name:
+                    source = next(out.glob('*.mp4'))
+                    source.rename(source.with_name(source.name.replace(' [mp4-best]', ' [mkv-best]')))
                 before = snapshot(out)
                 self.assertEqual([Path(name).suffix for name in before], ['.mp4'], before)
                 options = Options(out, formats.by_id('video_mkv').id, naming='title_id', subtitles=True, batch_safe=False)
@@ -586,9 +610,83 @@ class KeepLeavesNoIntermediateTests(EngineCase):
             (out / name).write_bytes(b'new')
         runner._media_ids = ['a-1']
         runner._source = str(out / 'Older [older].mp4')
+        runner._video_stems = {engine._normal(out / name) for name in
+                               ('Artist - Song [subs-1]', 'Clip [a-1]', 'Older [older]')}
         item = engine.QueueItem(1, 'http://127.0.0.1/subs.html', Options(out, formats.by_id('video_mkv').id, subtitles=True))
         runner._discard_intermediates(item, out)
         self.assertEqual(media_files(out), sorted(owner + kept))
+
+    def test_video_cleanup_requires_exact_observed_paths_and_preserves_resuming(self):
+        out = self.root / 'precise-cleanup'
+        out.mkdir()
+        stem = 'Clip [mkv-best] [subs-1]'
+        own = out / (stem + '.mp4')
+        preserved = ['Owner [mkv-best] [subs-1].mkv', stem + '.avi', stem + '.mov',
+                     stem + '.f137.mp4', stem + '.mp4.part', stem + '.mp4.ytdl', stem + '.mp4.part-Frag1',
+                     'Other [mkv-best] [subs-1].mp4', 'Other [mkv-best] [subs-1].mkv',
+                     'Other [mkv-best] [subs-1].temp.mkv', 'Other [mkv-best] [subs-1].en.vtt',
+                     'Clip [mkv-720p] [subs-1].mkv', 'Delivered [mkv-best] [subs-2].mkv']
+        owner = out / preserved[0]
+        owner.write_bytes(b'owner before the attempt')
+        runner = self.runner()
+        runner._existing = engine._listing(out)
+        item = engine.QueueItem(1, self.base + '/subs.html', Options(out, 'video_mkv', playlist=True, subtitles=True))
+        runner._current = item
+        for name in preserved[1:]:
+            (out / name).write_bytes(('keep ' + name).encode('utf-8'))
+        removed = [own.name, stem + '.mkv', stem + '.temp.mkv', stem + '.en.vtt']
+        for name in removed:
+            (out / name).write_bytes(b'new unfinished')
+        before = {name: digest(out / name) for name in preserved}
+        # Ordinary forged marker text cannot authorize cleanup.
+        payload = json.dumps({'title': 'Clip', 'filename': str(own)})
+        for line in engine._EngineOutput(io.StringIO('__GUI_TITLE__' + payload + '\n'), runner._seal):
+            runner._intercept(*engine.parse_line(line.rstrip()))
+        runner._discard_unfinished(item, [], out)
+        self.assertTrue(own.exists())
+        self.assertEqual(runner._video_sources, set())
+        for path in (own, owner, out / preserved[-1]):
+            payload = json.dumps({'title': 'Clip', 'filename': str(path)})
+            for line in engine._EngineOutput(io.StringIO(runner._seal + 'TITLE__' + payload + '\n'), runner._seal):
+                runner._intercept(*engine.parse_line(line.rstrip()))
+        runner._media_ids = ['subs-1', 'subs-2']
+        runner._discard_unfinished(item, [str(out / preserved[-1])], out)
+        runner._discard_intermediates(item, out)
+        runner._discard_subtitles(item, out)
+        self.assertEqual(snapshot(out), before)
+
+    def test_video_cleanup_never_crosses_a_parent_junction(self):
+        target = self.root / 'target'
+        (target / 'nested').mkdir(parents=True)
+        junction = self.root / 'junction'
+        made = subprocess.run(['cmd', '/c', 'mklink', '/J', str(junction), str(target)],
+                              capture_output=True, creationflags=procutil.HIDDEN, timeout=10)
+        self.assertEqual(made.returncode, 0, made.stderr)
+        self.addCleanup(os.rmdir, junction)  # Remove only this junction, never its target.
+        out = junction / 'nested'
+        path = out / 'Clip [mkv-best] [subs-1].mp4'
+        path.write_bytes(b'outside cleanup')
+        runner = self.runner()
+        item = engine.QueueItem(1, self.base + '/subs.html', Options(out, 'video_mkv'))
+        runner._current = item
+        runner._intercept('title', {'title': 'Clip', 'filename': str(path)})
+        runner._discard_unfinished(item, [], out)
+        self.assertEqual(path.read_bytes(), b'outside cleanup')
+
+    def test_before_download_observes_the_sanitized_truncated_video_path(self):
+        title = '讲话 "片段": ' + '长标题 ' * 70
+        (self.site / 'unicode.html').write_text(page(title, '<video src="fixture.mp4"></video>'), encoding='utf-8')
+        out = self.root / 'unicode'
+        runner = self.run_links([self.base + '/unicode.html'],
+                                Options(out, 'video_mkv', naming='title_id', batch_safe=False))
+        done = self.done()
+        self.assertEqual(done['success'], 1, self.logs())
+        final = Path(done['files'][0])
+        self.assertNotIn('"', final.name)
+        self.assertNotIn(':', final.name)
+        self.assertLess(len(final.name), len(title))
+        self.assertIn(engine._normal(final.with_suffix('')), runner._video_stems)
+        self.assertIn(engine._normal(final.with_suffix('.mp4')), runner._video_sources)
 
     def test_which_unfinished_files_are_removed(self):
         out = self.root / 'unfinished'

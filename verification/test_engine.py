@@ -107,6 +107,12 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(parse_line('__GUI_TITLE__' + json.dumps(title)), ('title', title))
         path = 'D:\\下载文件\\test.wav'
         self.assertEqual(parse_line('__GUI_FILE__' + json.dumps(path)), ('file', path))
+        video = {'title': title, 'filename': 'D:\\下载文件\\测试 [mkv-best] [id].mp4'}
+        self.assertEqual(parse_line('__GUI_TITLE__' + json.dumps(video)), ('title', video))
+        runner = engine.Runner(lambda *_: None)
+        runner._current = engine.QueueItem(1, URL, Options(Path('D:/test'), 'video_mkv'))
+        self.assertEqual(runner._intercept('title', video), ('title', title))
+        self.assertEqual(runner._video_sources, {engine._normal(video['filename'])})
 
     # --- 1.6.0 WP2 step E: build_command
 
@@ -121,7 +127,9 @@ class EngineTests(unittest.TestCase):
                         Options(same_drive_folder(), archive_root='D:\\资料')):
             command = build_command(URL, options)
             prints = values(command, '--print')
-            self.assertEqual(prints[0], 'before_dl:__GUI_TITLE__%(title)j')
+            expected = ('before_dl:__GUI_TITLE__%(.{title,filename})j'
+                        if formats.by_id(options.mode).kind == 'video' else 'before_dl:__GUI_TITLE__%(title)j')
+            self.assertEqual(prints[0], expected)
             self.assertEqual(prints[1], 'after_move:__GUI_MEDIA__%(.{id,extractor_key,title,uploader,duration,webpage_url,filepath})j')
             self.assertEqual(prints[1], engine.MEDIA_PRINT)
             self.assertEqual(prints[2], 'after_move:__GUI_FILE__%(filepath)j')
