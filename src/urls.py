@@ -36,6 +36,8 @@ TRAILING = '.,;:!?)]}>\'"，。；：！？、）】》」』〉〕］｝”’�
 _LINK_START = r'(?:https?://|www\.|youtu\.be/|music\.youtube\.com/)'
 _GLUE = re.compile(r'[,;|]\s*(?=' + _LINK_START + r')|(?<=[^\s/=?&#%:(.@])(?=https?://)', re.I)
 _ID = re.compile(r'[A-Za-z0-9_-]+')     # YouTube video ids are ASCII
+_ID_WITH_PROSE = re.compile(r'([A-Za-z0-9_-]+)[^\x00-\x7f].*')
+_TIME_WITH_PROSE = re.compile(r'(\d+[0-9hms:.]*)[^\x00-\x7f].*', re.ASCII)
 _SCHEME = re.compile(r'^[a-z][a-z0-9+.-]*://', re.I)
 
 
@@ -88,14 +90,17 @@ def extract_urls(text) -> list[str]:
     front of www. / youtu.be/ / music.youtube.com/ are all accepted.  Comment lines
     (starting with # ; or ]) are skipped as in engine.parse_urls.
     """
-    found = []
+    found = {}
     for line in str(text).splitlines():
         if line.strip().startswith(COMMENT):
             continue
-        spans = [(match.start(), match.end(), match.group(0)) for match in URL_RE.finditer(line)]
-        full = list(spans)
+        full = [(match.start(), match.end(), match.group(0)) for match in URL_RE.finditer(line)]
+        spans = full.copy()
+        index = 0
         for match in BARE_RE.finditer(line):
-            if not any(start <= match.start() < end for start, end, _text in full):
+            while index < len(full) and full[index][1] <= match.start():
+                index += 1
+            if index == len(full) or match.start() < full[index][0]:
                 spans.append((match.start(), match.end(), 'https://' + match.group(0)))
         for _start, _end, text in sorted(spans):
             for candidate in _pieces(text):
@@ -103,9 +108,8 @@ def extract_urls(text) -> list[str]:
                 parts = _split(candidate)
                 if parts is None or parts.scheme.lower() not in ('http', 'https') or not parts.hostname:
                     continue
-                if candidate not in found:
-                    found.append(candidate)
-    return found
+                found[candidate] = None
+    return list(found)
 
 
 def _pieces(text) -> list[str]:
@@ -120,22 +124,37 @@ def _pieces(text) -> list[str]:
 
 
 def _trim_youtube(candidate) -> str:
-    """A YouTube video link with words typed straight after it ("…/AAA太好听了") loses those words.
-
-    Only when what comes before the first non-ASCII character is a video link: a channel
-    handle or a search may be written in any script and is left as it is."""
-    if _host(_split(candidate)) not in YOUTUBE_HOSTS:
+    """Trim pasted prose inside an ASCII video ID or timestamp. Other URL fields can be Unicode."""
+    if candidate.isascii():
         return candidate
-    for position, character in enumerate(candidate):
-        if ord(character) > 127:
-            head = candidate[:position].rstrip(TRAILING)
-            return head if video_id(head) else candidate
-    return candidate
+    parts = _split(candidate)
+    host = _host(parts)
+    if host not in YOUTUBE_HOSTS:
+        return candidate
+    path = parts.path
+    prefix, slash, tail = path.rpartition('/')
+    if (host == 'youtu.be' and not prefix) or prefix in ('/shorts', '/live', '/embed'):
+        path = prefix + slash + _ID_WITH_PROSE.sub(r'\1', tail)
+    elif path.rstrip('/') != '/watch':
+        return candidate
+
+    fields = parts.query.split('&')
+    for index, field in enumerate(fields):
+        name, equals, value = field.partition('=')
+        if name == 'v' and path.rstrip('/') == '/watch':
+            fields[index] = name + equals + _ID_WITH_PROSE.sub(r'\1', value)
+        elif name in ('t', 'start', 'end', 'time_continue'):
+            fields[index] = name + equals + _TIME_WITH_PROSE.sub(r'\1', value)
+    query = '&'.join(fields)
+    if path == parts.path and query == parts.query:
+        return candidate
+    cleaned = parts._replace(path=path, query=query).geturl()
+    return cleaned if video_id(cleaned) else candidate
 
 
 def parse_download_text(text) -> list[str]:
     """extract_urls for the link box: every line that is not empty or a comment must hold a link."""
-    found = []
+    found = {}
     for number, raw in enumerate(str(text).splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith(COMMENT):
@@ -144,11 +163,10 @@ def parse_download_text(text) -> list[str]:
         if not links:
             raise ValueError(messages.msg('core.links.no_link_on_line', line=number))
         for link in links:
-            if link not in found:
-                found.append(link)
+            found[link] = None
     if not found:
         raise ValueError(messages.msg('core.links.none'))
-    return found
+    return list(found)
 
 
 def is_youtube(url) -> bool:

@@ -3,6 +3,7 @@
 the unchanged identity() of 1.5.1.  Pure functions; nothing is requested from any site."""
 import _sandbox
 import unittest
+from urllib.parse import quote
 
 import engine
 import library
@@ -42,6 +43,35 @@ class ExtractTests(unittest.TestCase):
         for tail in ('.', ',', ';', ':', '!', '?', ')', ']', '}', '>', "'", '"', ').', '?!'):
             self.assertEqual(urls.extract_urls(f'(see https://a.test/x{tail}'), ['https://a.test/x'], tail)
         self.assertEqual(urls.extract_urls('<https://a.test/x> "https://a.test/y"'), ['https://a.test/x', 'https://a.test/y'])
+
+    def test_bulk_full_and_bare_links_keep_first_occurrence_and_line_numbers(self):
+        wanted = [f'https://www.example.org/item/{number}' for number in range(2000)]
+        bare = [link.removeprefix('https://') for link in wanted]
+        line = ' '.join(part for pair in zip(wanted, bare) for part in pair)
+        text = '# https://ignore.test/\n' + line + '\n' + '\n'.join(reversed(bare))
+        self.assertEqual(urls.extract_urls(text), wanted)
+        self.assertEqual(urls.parse_download_text(text), wanted)
+        with self.assertRaises(ValueError) as caught:
+            urls.parse_download_text(text + '\nno link')
+        self.assertEqual(str(caught.exception), zh_t('core.links.no_link_on_line', line=len(bare) + 3))
+
+    def test_unicode_query_values_and_playlist_survive_share_text_cleanup(self):
+        listed = WATCH + '&list=PLsample'
+        for channel in ('演示频道', quote('演示频道')):
+            original = WATCH + '&ab_channel=' + channel + '&list=PLsample'
+            parsed = urls.parse_download_text(original)
+            self.assertEqual(parsed, [original])
+            self.assertEqual(urls.normalize(parsed, playlist=True).urls, [listed])
+            self.assertEqual(urls.normalize(parsed, playlist=False).urls, [WATCH])
+        for link in (WATCH + '&other=中文&list=PLsample', WATCH + '#时间',
+                     'https://youtu.be/AAA?ab_channel=中文&list=PLsample'):
+            self.assertEqual(urls.extract_urls(link), [link])
+        for original, expected in (
+                (WATCH + '点开&list=PLsample', listed),
+                (WATCH + '&ab_channel=中文&t=30秒', WATCH + '&ab_channel=中文&t=30'),
+                ('https://youtu.be/AAA好听?list=PLsample', 'https://youtu.be/AAA?list=PLsample'),
+                ('https://www.youtube.com/shorts/AAA好听', 'https://www.youtube.com/shorts/AAA')):
+            self.assertEqual(urls.extract_urls(original), [expected])
 
     def test_things_that_are_not_links(self):
         for text in ('', '   ', 'no link here', 'ftp://a.test/x', 'http://', 'https:// a.test', '--exec cmd.exe',
