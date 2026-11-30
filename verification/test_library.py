@@ -162,7 +162,8 @@ try:
     assert recorded['title'] == 'fixture', recorded['title']
     saved = db.find_download([urls.link_key(url)], 'video_mkv')
     assert saved and saved['exists'] and saved['job'] == history_job and saved['path'] == done['files'][0], saved
-    assert Path(saved['path']).name == 'fixture [fixture].mkv', saved   # archived files keep the engine's name
+    assert Path(saved['path']).name == 'fixture [mkv-best] [fixture].mkv', saved
+    assert (saved['video']['format'], saved['video']['width'], saved['video']['height']) == ('video_mkv', 320, 180), saved
     assert db.find_download([urls.link_key(url)], 'audio_best') is None
     report['download_history_of_a_real_run'] = 'passed'
     archived = db.archives()
@@ -173,6 +174,7 @@ try:
     assert metadata['id'] == 'fixture' and metadata['files'] and metadata['source'] == BASE+'/one', metadata
     media = folder / metadata['files'][0]
     assert media.is_file() and media.suffix == '.mkv'
+    assert media.resolve() == Path(saved['path']).resolve(), metadata
     assert '完整正文' in (folder/'网页正文.txt').read_text(encoding='utf-8-sig')
     assert '来源：' in (folder/'网页正文.md').read_text(encoding='utf-8-sig')
     archive = Archive(archive_root, db)
