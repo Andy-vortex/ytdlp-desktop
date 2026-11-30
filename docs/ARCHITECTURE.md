@@ -79,12 +79,12 @@ YT-DLP 下载器 2.0.5：Windows 上的 yt-dlp 图形界面（CustomTkinter）�
 4. **启动**：`download_emit` 把 `run_token` 加一并做出 emit 闭包；`Runner(emit, library).download` 在下载线程上运行。
 5. **每条链接**（`Runner.download`）：
    - YouTube 被机器人验证拦住过 → 本条暂缓（`skipped='bot_check'`）；
-   - 开了"跳过已下载过的内容"且资料库有同格式记录、文件仍在 → 跳过；
+   - 开了"跳过已下载过的内容"时检查同格式的历史文件。视频另核对下载时记录的规格与当前文件；缺少记录的旧视频只有能确认达到所选高度上限时才从历史跳过。
    - 稳健模式：距上一条成功下载 10–20 秒随机间隔（可取消）；
    - `build_command` → `_cooled`：遇 HTTP 429 冷却后重试，冷却 5 / 10 分钟（不超过 15 分钟；`Retry-After` 更长就按它）；重试 2 次后第 3 次遇到 429，本条记为未完成，还有待下载的条目时队列再冷却一次，然后继续下一条；
    - `_run_once`：yt-dlp 子进程放进作业对象；`_EngineOutput` 只认带本次随机标记的输出行，网页文字伪造不了；`parse_line` 产生 `progress`、`media`、`file`、`title` 事件；cookies 内容不进日志；
    - 完成后按命名方式改名（`naming.finalize`），统一归档时写归档（`library.Archive`）；发 `item_done`。
-   - 运行中可经 `Runner.enqueue` 追加链接（"加入队列"）。
+   - 运行中可经 `Runner.enqueue` 追加链接（"加入队列"）。主动重试按该任务中的队列序号识别，之前一次“已下载过”的事件不能完成新尝试。
 6. **结束**（`download` 的 `finally`）：`unfinished.merge` 把失败、停止、未开始、暂缓的条目按（链接键, 格式）写进未完成清单，已完成的删掉；发 `done`。
 7. **界面收尾**：`on_done` → `set_busy(False)`、更新任务头和侧栏状态；有被暂缓的 YouTube 链接时按 `BOT_RETRY_DELAYS`（30 / 15 / 15 分钟）自动重试。
 
@@ -95,6 +95,7 @@ YT-DLP 下载器 2.0.5：Windows 上的 yt-dlp 图形界面（CustomTkinter）�
 | `settings.json` | `<状态目录>` | 平铺 JSON，无版本标记，逐项校验 | `settings` |
 | `failed-downloads.json`（未完成清单） | `<状态目录>` | `"version": 2` | `unfinished` |
 | `library.sqlite3`（资料库） | `<程序目录>\data\`（存在且可写时），否则 `<状态目录>` | `PRAGMA user_version = 2` | `library` |
+| `subscription-requests\` | `<状态目录>` | 新建订阅遇写锁时，按资料库与请求 ID 保存待办。重启后按同一个 ID 入库，再清除待办。 | `subscription_requests` |
 | `资料信息.json` | 每个归档文件夹里 | `"version": 2` | `library.Archive` |
 | `download.log` | `<状态目录>` | 滚动文本日志 | `applog` |
 | `engines\yt-dlp.exe` + `yt-dlp.json` | `<状态目录>` | 更新过的引擎和它的校验记录；没有记录就不用 | `updater` |
@@ -177,5 +178,7 @@ YT-DLP 下载器 2.0.5：Windows 上的 yt-dlp 图形界面（CustomTkinter）�
 | `verification\verify_release.py [--stage 目录]` | 门禁：文件布局与 vendor 哈希，`THIRD-PARTY.txt` 覆盖整个包（vendor 的三个程序版本与清单一致，FFmpeg 写明 GPL、构建标签和提交号，Node.js、Python、Tcl/Tk 和每个收集到的包都有一条；列出的许可文本都存在，`_internal\vendor\licenses` 里每个文件都被列出）；两次 `--self-test`；打包 exe 的夹具下载；界面冒烟；两份测试报告属于这份源码、这些测试（`tests_sha256`）和这个 exe；暂存目录在运行后没变。通过后写 `build\verify\release-<版本>.json`（含逐文件清单） |
 | `install_release.py --stage <暂存目录> --target <程序目录> [--dry-run]` | 程序在运行时拒绝；按 `release-<版本>.json` 逐文件核对暂存目录；复制 exe 和 `_internal` 并按清单里这两部分再核对（`THIRD-PARTY.txt` 只随 zip 发出，不安装）；上一版移进 `_previous\`；改名切换（写 `install-receipt.json` 是提交点）；在安装位置自检、下载冒烟、界面冒烟；任何一步失败自动回滚。`data\`、`下载文件\` 不碰 |
 | `install_release.py --target <程序目录> --rollback` | 按 `install-receipt.json` 把当前版本移到 `_rolledback-<版本>\`，恢复上一版。中途断电留下的 `install-journal.json` 在下次运行时先被撤销或补完 |
+
+发布门禁同时比较 `source_sha256`、`tests_sha256` 和 `build_inputs_sha256`。最后一项包含发布脚本、依赖锁与图标，修改其中任何一项后须重新取得当前输入的测试报告。准备 vendor 时，工具、许可和清单先在同盘临时目录中组装校验，再统一替换。提交中断后，下次准备会先处理上次的替换记录。
 
 版本号只写在 `src\engine.py` 的 `APP_VERSION`，`build.py` 和门禁从那里读。构建与安装只在所有者要求时运行。

@@ -42,6 +42,8 @@ P := 整数 | 浮点数 | 原文字符串 | M
 - `jobs.title` 只存原文（媒体标题、订阅名、采集任务的起始链接），没有就 `''`；显示规则是 `library.title_parts`。
 - `jobs.data`：`options`（下载任务 `{urls, overrides?, variants?, <Options 字段>}`，`mode` 只在这里；采集任务是 `CollectOptions`，不加新键）、`subscription`、`via`（`'subscription'`，可缺）、`title_links`（≥ 2，可缺）、`checkpoint`、`errors`（`[{"error": M, "reason": M 或 null}]`，下载任务最多 20 条）、`done`（`[[url, format 或 null], ...]`，唯一的"完成"记录）、`files`、`current*`、`owner`、`worker`、`result`。没有 `msgs`、`mode_v2`、`completed`、`completed_variants`、`last_reason`、`titled`。
 - 所有 JSON 用 `json.dumps(..., ensure_ascii=False)`（`Library.contexts` 的预筛选依赖它）。
+- 下载任务可在 `jobs.data` 里带两个附加字段。`retry_attempts` 记住显式重试的链接键、格式和队列序号，用于排除上一次尝试的迟到事件。`video_outputs` 按文件路径保存请求规格、实测宽高、大小和修改时间，供再次跳过视频时核对。已有 v2 任务可以缺少这些字段。
+- 显式重试的下载选项额外保存 `force_download: true`。从历史继续这次尝试时，它仍然绕过“跳过已下载过”的历史检查。普通下载省略该字段。
 
 ## 4. 未完成清单 `failed-downloads.json`
 
