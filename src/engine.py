@@ -168,11 +168,14 @@ class Options:
     embed_cover: bool = True
     subtitles: bool = False
     skip_downloaded: bool = False
+    force_download: bool = False  # A manual retry keeps bypassing history across later resumes.
 
     def to_dict(self, private=False) -> dict:
         """Plain data for JSON.  The proxy (it may carry a password) and the cookies path
         are blank unless ``private``: they are session values and never stored."""
         data = asdict(self)
+        if not self.force_download:
+            data.pop('force_download')
         data['output'] = str(self.output)
         if not private:
             data['proxy'] = ''
@@ -216,7 +219,8 @@ class Options:
                    embed_metadata=bool(values.get('embed_metadata', True)),
                    embed_cover=bool(values.get('embed_cover', True)),
                    subtitles=bool(values.get('subtitles', False)),
-                   skip_downloaded=bool(values.get('skip_downloaded', False)))
+                   skip_downloaded=bool(values.get('skip_downloaded', False)),
+                   force_download=values.get('force_download') is True)
 
 
 # The first line of a cookies file that the engine keeps must be this header, or it refuses the
@@ -431,7 +435,7 @@ def build_command(url, options, temp=True):
             # a picture of the owner's named '<work name>.jpg' in the output folder as the
             # cover, embeds it and deletes it (final-data-safety-2).
             command += ['-P', 'thumbnail:' + str(work)]
-    command += ['-o', naming.OUTPUT_TEMPLATE,
+    command += ['-o', naming.output_template(naming.video_scope(preset, options.resolution)),
                 '--progress-template', 'download:__GUI_PROGRESS__%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress.status)s',
                 '--print', 'before_dl:__GUI_TITLE__%(title)j',
                 '--print', MEDIA_PRINT,
@@ -561,6 +565,7 @@ class QueueItem:
         self.path = ''
         self.media_keys = []
         self.files = 0
+        self.retry = False       # an explicit new request, unlike an ordinary alias of a finished file
 
     def signature(self):
         return self.key, self.format
@@ -735,6 +740,94 @@ def _is_final_file(path, preset) -> bool:
     return not _FORMAT_PART.search(name) and os.path.splitext(name)[1].lower() in _final_extensions(preset)
 
 
+def _video_info(path, cancelled=None) -> dict | None:
+    """Read the actual video stream, without trusting its name or a historical format label."""
+    process, job = None, procutil.JobObject()
+    try:
+        path = Path(path)
+        if not path.is_file() or _is_link(path):
+            return None
+        if cancelled is not None and cancelled.is_set():
+            return None
+        process = subprocess.Popen(
+            [str(paths.BIN / 'ffprobe.exe'), '-v', 'error', '-select_streams', 'v:0',
+             '-show_entries', 'stream=width,height', '-of', 'json', str(path)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+            encoding='utf-8', errors='replace',
+            creationflags=HIDDEN, env=process_environment())
+        job.assign(process)
+        deadline = time.monotonic() + 15
+        while True:
+            if (cancelled is not None and cancelled.is_set()) or time.monotonic() >= deadline:
+                return None
+            try:
+                output, _errors = process.communicate(timeout=0.1)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        if process.returncode:
+            return None
+        streams = json.loads(output).get('streams') or []
+        stream = streams[0] if streams else {}
+        width, height = stream.get('width'), stream.get('height')
+        if any(not isinstance(value, int) or isinstance(value, bool) or value <= 0 for value in (width, height)):
+            return None
+        status = path.stat()
+        return {'width': width, 'height': height, 'size': status.st_size, 'mtime_ns': status.st_mtime_ns}
+    except (OSError, ValueError, TypeError, KeyError, IndexError, subprocess.TimeoutExpired):
+        return None
+    finally:
+        if process is not None:
+            procutil.terminate_tree(process, job)
+        job.close()
+        if process is not None:
+            try:
+                process.communicate(timeout=2)
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                pass
+
+
+def _video_receipt(path, item, cancelled=None) -> dict | None:
+    """Evidence for a file produced by this request; stored inside its existing history job."""
+    if not item.preset or item.preset.kind != 'video' or not _is_final_file(path, item.preset):
+        return None
+    info = _video_info(path, cancelled)
+    if info is None:
+        return None
+    limit = re.match(r'^(\d+)p', item.options.resolution)
+    if limit and info['height'] > int(limit[1]):
+        return None
+    return dict(info, version=1, format=item.format)
+
+
+def _history_matches(row, item, cancelled=None) -> bool:
+    """Audio keeps the existing history rule. Videos need current evidence or a provable old cap."""
+    if not row or not row.get('exists'):
+        return False
+    if not item.preset or item.preset.kind != 'video':
+        return True
+    path = row.get('path')
+    if not path or not _is_final_file(path, item.preset) or _is_link(path):
+        return False
+    proof = row.get('video')
+    if isinstance(proof, dict) and proof.get('version') == 1 and proof.get('format') == item.format:
+        try:
+            status = os.stat(path)
+            height = proof.get('height')
+            limit = re.match(r'^(\d+)p', item.options.resolution)
+            if (isinstance(height, int) and not isinstance(height, bool) and height > 0
+                    and proof.get('size') == status.st_size and proof.get('mtime_ns') == status.st_mtime_ns
+                    and (not limit or height <= int(limit[1]))):
+                return True
+        except (OSError, ValueError, TypeError):
+            return False
+    # A legacy 720p file cannot prove that a request for 1080p (or best) was fulfilled.
+    # A file at the exact finite cap can: it already reaches the maximum allowed height.
+    limit = re.match(r'^(\d+)p', item.options.resolution)
+    info = _video_info(path, cancelled) if limit else None
+    return bool(info and info['height'] == int(limit[1]))
+
+
 def _keeping_source(command):
     """The command with -k before its '--' (the link stays last)."""
     command = list(command)
@@ -845,7 +938,7 @@ def _keeps_source_audio(preset) -> bool:
     return '--audio-format' in arguments[:-1] and arguments[arguments.index('--audio-format') + 1] == 'best'
 
 
-def _present_media(folder, preset, shared=None) -> dict:
+def _present_media(folder, preset, shared=None, scope='') -> dict:
     """{id: [title, ...]} of the files directly in ``folder`` that are already this preset's finished
     file under the engine's work name ('Title [id].mp3' for audio_mp3; never a format part, a partial
     download or a link), with the names as the folder spells them.  {} when the folder cannot be
@@ -870,6 +963,8 @@ def _present_media(folder, preset, shared=None) -> dict:
         if not match or _FORMAT_PART.search(name) or extension not in finals:
             continue
         title = name[:match.start()]
+        if scope and naming.without_scope(title, scope) is None:
+            continue
         found.setdefault(match.group(1), [])
         if title not in found[match.group(1)]:
             found[match.group(1)].append(title)
@@ -927,7 +1022,7 @@ def _format_test(extensions) -> str:
     return "ext!~='^(?:" + '|'.join(sorted(extension[1:] for extension in extensions)) + ")$'"
 
 
-def _present_filters(present, shared=None) -> list:
+def _present_filters(present, shared=None, scope='') -> list:
     """--match-filters arguments that keep the engine away from the media of ``present``
     (_present_media) in a playlist or archive run (final-data-safety-1): an entry whose id is not
     there passes the first filter; an entry with such an id passes only when its title is another
@@ -945,7 +1040,8 @@ def _present_filters(present, shared=None) -> list:
     words = ['--match-filters', "id!~='^(?:" + '|'.join(_filter_text(media_id) for media_id in ids) + ")$'"]
     for media_id in ids:
         same_id = f"id~='^{_filter_text(media_id)}$'"
-        words += ['--match-filters', f"{same_id}&{_title_test(present[media_id])}"]
+        titles = [naming.without_scope(title, scope) if scope else title for title in present[media_id]]
+        words += ['--match-filters', f"{same_id}&{_title_test(titles)}"]
         loose = [title for title in present[media_id] if (media_id, title) in shared]
         if not loose:
             continue
@@ -1018,7 +1114,7 @@ def _shown_name(normalised) -> str:
     return os.path.basename(normalised)
 
 
-def _old_partials(listing, url) -> list:
+def _old_partials(listing, url, scope='') -> list:
     """Partial downloads of this link in the output folder (paths from _listing)."""
     link_id = _link_id(url).lower()
     if not link_id:
@@ -1027,6 +1123,8 @@ def _old_partials(listing, url) -> list:
     for path in listing:
         match = _PARTIAL_PATTERN.search(os.path.basename(path))
         if not match:
+            continue
+        if scope and naming.without_scope(os.path.basename(path)[:match.start()], scope) is None:
             continue
         tag = match.group(1).lower()
         if tag == link_id or tag.startswith((link_id + '-', link_id + '_')):
@@ -1256,7 +1354,8 @@ class Runner:
                     else:
                         final = naming.finalize(source, value['id'], options.naming,
                                                 audio=item.preset is None or item.preset.kind == 'audio',
-                                                log=say, folder=folder)
+                                                log=say, folder=folder,
+                                                scope=naming.video_scope(item.preset, options.resolution))
                         if final == source and folder is not None:
                             final = filepath     # it could not be fetched: report what the engine reported
                 self._renamed[filepath] = final
@@ -1269,7 +1368,11 @@ class Runner:
                         key = f'{extractor.lower()}:{value["id"]}'
                         if key not in item.media_keys:
                             item.media_keys.append(key)
-                return 'media', dict(value, filepath=final, index=item.index if item is not None else None)
+                delivered = dict(value, filepath=final, index=item.index if item is not None else None)
+                proof = self._file_receipt(final, item) if item is not None else None
+                if proof is not None:
+                    delivered['video'] = proof
+                return 'media', delivered
             if kind == 'file' and isinstance(value, str):
                 return 'file', self._renamed.pop(value, value)
             if kind == 'title' and isinstance(value, str) and item is not None:
@@ -1281,6 +1384,24 @@ class Runner:
                 self._intercept_logged = True
                 applog.get('engine').exception('output line could not be processed')
         return kind, value
+
+    def _file_receipt(self, path, item):
+        """Only a file this run produced earns a new receipt; kept files retain prior evidence."""
+        if not item.preset or item.preset.kind != 'video':
+            return None
+        if _normal(path) not in self._existing:
+            return _video_receipt(path, item, self.cancelled)
+        if self.library:
+            try:
+                from library import FIND_TIMEOUT, worker_wait
+                with worker_wait(FIND_TIMEOUT):
+                    row = self.library.find_download([item.key], item.format)
+                if (row and _normal(row.get('path') or '') == _normal(path) and row.get('video')
+                        and _history_matches(row, item, self.cancelled)):
+                    return row['video']
+            except Exception:
+                pass
+        return None
 
     def _uses_cookies(self) -> bool:
         item = self._current
@@ -1414,7 +1535,7 @@ class Runner:
             if run_tmp:
                 shutil.rmtree(run_tmp, ignore_errors=True)
 
-    def enqueue(self, urls, options=None, overrides=None):
+    def enqueue(self, urls, options=None, overrides=None, *, retry=False):
         """Add links to the running queue; returns the accepted ones, in order.
 
         Callable from any thread; never emits.  [] unless the run is open (its items are built,
@@ -1429,14 +1550,26 @@ class Runner:
             base = options or self.base_options
             taken = {item.signature() for item in self.items + self.inbox if item.state in ('pending', 'active', 'done')}
             for url in urls:
-                item = QueueItem(len(self.items) + len(self.inbox) + 1, url, (overrides or {}).get(url, base),
-                                 self.origins.get(url))
+                own = (overrides or {}).get(url, base)
+                if retry:
+                    own = replace(own, skip_downloaded=False, force_download=True)
+                item = QueueItem(len(self.items) + len(self.inbox) + 1, url, own, self.origins.get(url))
                 if item.signature() in taken:
                     continue
+                item.retry = bool(retry)
                 taken.add(item.signature())
                 self.inbox.append(item)
-                accepted.append(url)
+                accepted.append(self._retry_request(item) if retry else url)
         return accepted
+
+    def enqueue_retry(self, urls, options=None):
+        """Accept an explicit request and return its identities from the same queue-lock scope."""
+        return self.enqueue(urls, options, retry=True)
+
+    @staticmethod
+    def _retry_request(item):
+        return {'index': item.index, 'key': item.key, 'format': item.format,
+                'url': item.url, 'playlist': item.options.playlist}
 
     def _queued(self, moved, total):
         """The payload of a queued event for items that left the inbox.
@@ -1456,6 +1589,8 @@ class Runner:
             own = item.options.to_dict()
             if own != base:
                 entry['options'] = own
+            if item.retry:
+                entry['retry'] = self._retry_request(item)
             entries.append(entry)
         payload['items'] = entries
         return payload
@@ -1685,10 +1820,11 @@ class Runner:
         that file cannot be written either, the item without tags, cover and subtitles (the engine
         then leaves a file that is there as it is, as 1.5.1 did)."""
         shared = {}
-        self._present = _present_media(effective.output, item.preset, shared)
+        scope = naming.video_scope(item.preset, effective.resolution)
+        self._present = _present_media(effective.output, item.preset, shared, scope)
         if not self._present:
             return effective, command
-        words = _present_filters(self._present, shared)
+        words = _present_filters(self._present, shared, scope)
         filtered = _with_filters(command, words)
         if len(subprocess.list2cmdline(filtered)) <= COMMAND_LINE_LIMIT:
             self._filters = words
@@ -1746,8 +1882,12 @@ class Runner:
             stem = Path(found).stem
             media_id = stem[stem.rfind(' [') + 2:-1] if stem.endswith(']') and ' [' in stem else ''
             self.emit('log', msg('core.engine.kept_existing', name=Path(found).name))
-            self.emit('media', {'id': media_id, 'extractor_key': '', 'title': item.title or stem,
-                                'webpage_url': item.url, 'filepath': found, 'index': item.index})
+            delivered = {'id': media_id, 'extractor_key': '', 'title': item.title or stem,
+                         'webpage_url': item.url, 'filepath': found, 'index': item.index}
+            proof = self._file_receipt(found, item)
+            if proof is not None:
+                delivered['video'] = proof
+            self.emit('media', delivered)
             self.emit('file', found)
 
     @staticmethod
@@ -1824,7 +1964,8 @@ class Runner:
                     self._item_done(item, cancelled=False, success=False, bot_check=True, skipped='bot_check')
                     continue
                 # Already on disk in this format (never for a link that stands for several files).
-                if item.options.skip_downloaded and not item.multi and self.library and not item.options.archive_root:
+                if item.options.skip_downloaded and not item.options.force_download and not item.multi \
+                        and self.library and not item.options.archive_root:
                     row = None
                     try:
                         # (1.7.0 fix round 1) Another program's lock does not hold the start for the
@@ -1834,7 +1975,7 @@ class Runner:
                             row = self.library.find_download([item.key], item.format)
                     except Exception as error:
                         self.emit('log', msg('core.engine.record_unreadable', error=message_of(error)))
-                    if row and row.get('exists'):
+                    if _history_matches(row, item, self.cancelled):
                         item.state = 'skipped'
                         item.title, item.path = str(row.get('title') or ''), str(row.get('path') or '')
                         self._item_done(item, cancelled=False, success=False, bot_check=False, skipped='downloaded')
@@ -1884,7 +2025,8 @@ class Runner:
                     # never renamed or changed (_intercept).
                     existing = _listing(effective.output)
                     work = planned = temp_path(effective)
-                    if work is not None and not item.multi and _old_partials(existing, item.url):
+                    scope = naming.video_scope(item.preset, effective.resolution)
+                    if work is not None and not item.multi and _old_partials(existing, item.url, scope):
                         # An unfinished download of this link that was written straight into the
                         # output folder (1.5.1, the title_id style): without -P temp: the engine
                         # resumes it there instead of starting again and leaving it behind.
@@ -1956,8 +2098,12 @@ class Runner:
                         files.append(kept)
                         stem = Path(kept).stem
                         media_id = stem[stem.rfind(' [') + 2:-1] if stem.endswith(']') and ' [' in stem else ''
-                        self.emit('media', {'id': media_id, 'extractor_key': '', 'title': item.title or stem,
-                                            'webpage_url': item.url, 'filepath': kept, 'index': index})
+                        delivered = {'id': media_id, 'extractor_key': '', 'title': item.title or stem,
+                                     'webpage_url': item.url, 'filepath': kept, 'index': index}
+                        proof = self._file_receipt(kept, item)
+                        if proof is not None:
+                            delivered['video'] = proof
+                        self.emit('media', delivered)
                         self.emit('file', kept)
                 # A subtitle that cannot be fetched must not cost the video: once more without it.
                 if (result not in (None, 0) and self.subs_failed and item.options.subtitles
@@ -2076,7 +2222,8 @@ class Runner:
             # The unfinished list: what finished leaves it, what did not is stored (unfinished.merge).
             results = [{'url': item.url, 'key': item.key, 'format': item.format, 'options': _entry_options(item.options),
                         'outcome': item.state, 'error': item.error, 'title': item.title,
-                        'referer': item.options.referers.get(item.url, ''), 'media_keys': list(item.media_keys)}
+                         'referer': item.options.referers.get(item.url, ''), 'media_keys': list(item.media_keys),
+                         'retry': item.retry}
                        for item in self.items]
             stored, failed_path = 0, None
             try:
@@ -2090,13 +2237,14 @@ class Runner:
                     applog.get('engine').exception('the unfinished list could not be saved')
                 self.emit('log', msg('core.engine.unfinished_not_saved', error=message_of(error)))
             failed_items = [item for item in self.items if item.state == 'failed' or (item.state == 'blocked' and item.ran)]
-            finished = {item.signature() for item in self.items if item.state in ('done', 'skipped')}
+            effective = unfinished.effective_results(results)
+            finished = {(item['key'], item['format']) for item in effective if item['outcome'] in ('done', 'skipped')}
             self.emit('done', {'success': sum(item.state == 'done' for item in self.items),
                                'failed': len(failed_items), 'files': files,
                                'cancelled': cancelled,
                                'failed_urls': list(dict.fromkeys(item.url for item in failed_items)),
-                               'pending_urls': list(dict.fromkeys(item.url for item in self.items
-                                                                  if item.signature() not in finished)),
+                               'pending_urls': list(dict.fromkeys(item['url'] for item in effective
+                                                                  if (item['key'], item['format']) not in finished)),
                                'failed_path': failed_path,
                                'archive_errors': self.archive_errors, 'bot_check': bot_checks > 0,
                                'total': len(self.items),

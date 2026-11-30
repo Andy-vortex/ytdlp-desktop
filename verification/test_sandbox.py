@@ -342,7 +342,7 @@ class RunnerTests(unittest.TestCase):
         quick = sorted(name for name, found in marks.items() if 'quick' in found)
         serial = sorted(name for name, found in marks.items() if 'serial' in found)
         self.assertEqual(serial, ['test_animation_timing.py', 'test_core_procutil.py', 'test_i18n_detect.py',
-                                  'test_i18n_snapshot.py', 'test_v170_ui.py'])
+                                  'test_i18n_snapshot.py', 'test_v170_ui.py', 'test_video_resolution.py'])
         for name in serial:
             line = next(line for line in self.runner.head_lines(_sandbox.ROOT / 'verification' / name)
                         if line.startswith('# serial'))

@@ -14,6 +14,7 @@ TEXTS = {
     'dialog.resume.failed.text': ('这条任务的下载设置已不可用。', "This task's download settings are no longer usable."),
     'dialog.resume.failed.title': ('无法继续', 'Cannot continue'),
     'dialog.resume_collect_failed': ('无法继续采集', 'Cannot continue collecting'),
+    'dialog.subscription.delete_failed': ('删除订阅失败', 'Could not delete the subscription'),
     'dialog.subscription.not_started': ('检查未开始', 'Check not started'),
     'dialog.subscription.save_failed': ('保存订阅失败', 'Could not save the subscription'),
     'dialog.transcript.title': ('关联转写稿 · 复制，不移动原文件', 'Link transcript · copied, not moved'),
@@ -70,6 +71,9 @@ TEXTS = {
         'Subscription deleted: {name} · Pending items removed: {pending}'),
     'library.subscription.log_renamed': ('已将订阅改名为：{name}', 'Subscription renamed: {name}'),
     'library.subscription.pause': ('暂停', 'Pause'),
+    'library.subscription.recovery_failed': (
+        '待保存订阅暂时无法恢复，保存请求已保留：{error}',
+        'The pending subscription could not be restored. Its saved request is kept: {error}'),
     'library.subscription.rename': ('改名…', 'Rename…'),
     'library.subscription.rename_title': ('改名', 'Rename'),
     'library.subscription.resume': ('恢复', 'Resume'),
@@ -96,8 +100,8 @@ TEXTS = {
         'Continue: other formats of the same links did not start ({count}); continue again in Library → History.'),
     'log.resume.later': ('继续：同一链接的其他格式 {count} 条已加入队列。', 'Continue: other formats of the same links queued: {count}.'),
     'log.subscription.deferred': (
-        '订阅“{name}”会在资料库可写入后保存。',
-        'Subscription “{name}” is saved once the library file can be written.'),
+        '订阅“{name}”的保存请求已保留；资料库可写入后自动保存，关闭后下次启动继续。',
+        'The save request for “{name}” is kept; it will be saved when the library is writable, including after restarting.'),
     'log.subscription.failed': ('订阅检查失败：{name} · {error}', 'Subscription check failed: {name} · {error}'),
     'log.subscription.saved': (
         '已保存订阅：{name}。检查范围沿用当前采集页数、CSS 和动态模式设置。',

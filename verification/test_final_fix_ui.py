@@ -73,6 +73,8 @@ class FakeRunner:
         else:
             self.release.wait(20)
 
+    enqueue_retry = _sandbox.fake_enqueue_retry
+
     def enqueue(self, urls_, options=None, overrides=None):
         self.enqueued.append((list(urls_), options))
         return list(urls_)

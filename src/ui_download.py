@@ -1211,14 +1211,16 @@ class DownloadUI:
             options = self._entry_options(model['entry'])
         if options is None:
             return
-        options = dataclasses.replace(options, skip_downloaded=False, proxy=self.proxy.get().strip(),
+        options = dataclasses.replace(options, skip_downloaded=False, force_download=True, proxy=self.proxy.get().strip(),
                                       cookies=self.cookies.get().strip())
         url = model['url']
         # A manual retry of a blocked link replaces the automatic one (WP4.md section E), queued or not.
         blocked = model['state'] == 'blocked' or (model.get('entry') or {}).get('reason') == 'blocked'
         if self.busy and self.operation == 'download' and self.runner is not None:
-            accepted = self.runner.enqueue([url], options)
+            requests = self.runner.enqueue_retry([url], options)
+            accepted = [request['url'] for request in requests]
             if accepted:
+                self.record_enqueued(self.runner, accepted, options, retries=requests)
                 if blocked:
                     self.cancel_bot_retry()
                 self.append_rows(accepted, options)
@@ -1537,7 +1539,7 @@ class DownloadUI:
             self.set_hint(i18n.t('download.hint.already_queued'), 'warn')
         return len(accepted)
 
-    def record_enqueued(self, runner, accepted, options):
+    def record_enqueued(self, runner, accepted, options, retries=None):
         """Write links that 加入队列 handed to the running job into its history record at once.
 
         Runner.enqueue keeps them in its inbox until the next item starts; a crash, a killed
@@ -1561,7 +1563,8 @@ class DownloadUI:
             # (1.7.0 U1) A locked library: written later by the HistoryWriter, in click order.  (A
             # caller without the window's writer, such as a test's stand-in window, writes at once.)
             write = getattr(self, 'history_write', None)
-            task = lambda: library.extend_job(require_job(job), links, overrides)      # noqa: E731
+            task = lambda: library.extend_job(require_job(job), links, overrides, retries=retries) \
+                if retries else library.extend_job(require_job(job), links, overrides)      # noqa: E731
             if write is None:
                 task()
             else:
@@ -1658,6 +1661,8 @@ class DownloadUI:
                 continue
             options = self._entry_options(entry)
             if options is not None:
+                if not auto:
+                    options = dataclasses.replace(options, force_download=True)
                 chosen[url] = options
         if not chosen:
             return False

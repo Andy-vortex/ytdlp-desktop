@@ -26,7 +26,7 @@ from messages import message_of, msg, raw, stripped
 import paths
 import procutil
 import settings             # (2.0.0 S4) settings.SCHEDULES: the allowed subscription schedules
-from urls import identity
+from urls import identity, link_key
 
 WRITE_CHECK_TIMEOUT = 2   # seconds open_library waits for another writer before it stops checking
 _log = logging.getLogger('YtDlpDesktop.library')
@@ -539,6 +539,39 @@ class Library:
             options.setdefault('overrides', {}).update(rest)
 
     @staticmethod
+    def _retry_request(data, request):
+        """Register a newer explicit attempt once. Older/replayed notifications never clear done.
+
+        The queue index is monotonic within this job. Keeping one index per key/format is enough
+        to reject old item_done as well as an immediate record arriving after the worker's queued
+        notification and completion. The ordinary _extend contract remains unchanged.
+        """
+        if not isinstance(request, dict) or not isinstance(request.get('index'), int) \
+                or request['index'] < 1 or not all(isinstance(request.get(k), str) and request[k]
+                                                  for k in ('key', 'format', 'url')):
+            return -1
+        attempts = data.setdefault('retry_attempts', [])
+        previous = next((r for r in attempts if (r.get('key'), r.get('format')) ==
+                         (request['key'], request['format'])), None)
+        if previous and previous['index'] >= request['index']:
+            return 0 if previous['index'] == request['index'] else -1
+        if previous:
+            attempts.remove(previous)
+        attempts.append(dict(request))
+        data['done'] = [pair for pair in data.get('done', [])
+                        if not (isinstance(pair, list) and len(pair) == 2 and isinstance(pair[0], str)
+                                and pair[1] == request['format']
+                                and link_key(pair[0], request.get('playlist', False)) == request['key'])]
+        return 1
+
+    @staticmethod
+    def _current_attempt(data, value, url, format):
+        for attempt in data.get('retry_attempts', []):
+            if attempt['format'] == format and link_key(url, attempt.get('playlist', False)) == attempt['key']:
+                return isinstance(value.get('index'), int) and value['index'] >= attempt['index']
+        return True
+
+    @staticmethod
     def _mark_done(data, url, format):
         """(2.0.0) Remember a finished download as [link, format] in the job's 'done' list (once;
         format None when it is not known)."""
@@ -555,12 +588,14 @@ class Library:
         found = {item['format'] for item in job_downloads(data) if item['url'] == url and item['format']}
         return found.pop() if len(found) == 1 else None
 
-    def extend_job(self, job, urls, overrides=None):
+    def extend_job(self, job, urls, overrides=None, *, retries=None):
         """Links that joined a running job: a later resume sees them, each with its own format and folder."""
         with self.tx() as db:
             row = db.execute('SELECT data FROM jobs WHERE id=?', (job,)).fetchone()
             data = _load(row[0], 'job')
-            self._extend(data, urls, overrides)
+            stale = {r['url'] for r in retries or [] if self._retry_request(data, r) < 0}
+            accepted = [url for url in urls if url not in stale]
+            self._extend(data, accepted, {url: own for url, own in (overrides or {}).items() if url not in stale})
             db.execute('UPDATE jobs SET data=?,updated=? WHERE id=?', (_dump(data, 'job'), time.time(), job))
 
     @staticmethod
@@ -584,9 +619,18 @@ class Library:
         with self.db() as db:
             row = db.execute('SELECT * FROM downloads WHERE format=? AND key IN (%s) ORDER BY finished DESC, rowid DESC LIMIT 1'
                              % ','.join('?' * len(keys)), (format, *keys)).fetchone()
+            proof = None
+            if row is not None and str(format).startswith('video_') and row['job']:
+                recorded = db.execute('SELECT data FROM jobs WHERE id=?', (row['job'],)).fetchone()
+                if recorded is not None:
+                    outputs = _load(recorded[0], 'job').get('video_outputs')
+                    if isinstance(outputs, dict):
+                        proof = outputs.get(row['path'])
         if row is None:
             return None
         result = dict(row)
+        if isinstance(proof, dict) and proof.get('format') == format:
+            result['video'] = proof
         try:
             result['exists'] = bool(result['path']) and Path(result['path']).is_file()
         except (OSError, ValueError, TypeError):
@@ -623,6 +667,10 @@ class Library:
                         data['title_links'] = count
             elif kind == 'media':
                 if isinstance(value, dict) and isinstance(value.get('filepath'), str) and value['filepath']:
+                    proof = value.get('video')
+                    if (isinstance(proof, dict) and proof.get('version') == 1
+                            and proof.get('format') == data.get('current_format')):
+                        data.setdefault('video_outputs', {})[value['filepath']] = proof
                     keys = []
                     extractor, media_id = value.get('extractor_key'), value.get('id')
                     if isinstance(extractor, str) and extractor and extractor.lower() != 'generic' and media_id not in (None, ''):
@@ -645,20 +693,24 @@ class Library:
                     # on its own.  'overrides' is keyed by link and keeps the last format only.
                     for entry in entries:
                         if isinstance(entry, dict) and isinstance(entry.get('url'), str):
+                            if entry.get('retry') and self._retry_request(data, entry['retry']) < 0:
+                                continue
                             own = entry.get('options')
                             self._extend(data, [entry['url']], {entry['url']: own} if isinstance(own, dict) else None)
                 else:
                     self._extend(data, value.get('urls') or [], value.get('overrides'))
             elif kind == 'item_done':
+                url = value.get('url') or data.get('current')
+                format = value.get('format') or data.get('current_format') or self._sole_format(data, url)
+                current_attempt = bool(url) and self._current_attempt(data, value, url, format)
                 if value.get('skipped') == 'downloaded':
                     # No item event came before it: data['current'] is not this link.
                     url = value.get('url')
-                    if url:
+                    if url and current_attempt:
                         self._mark_done(data, url, value.get('format') or self._sole_format(data, url))
                         for key in dict.fromkeys(identity(link) for link in (url, value.get('origin')) if link):
                             db.execute('UPDATE entries SET pending=0 WHERE key=?', (key,))
-                elif value['success'] and data.get('current'):
-                    url = data['current']
+                elif value['success'] and url and current_attempt:
                     self._mark_done(data, url, value.get('format') or data.get('current_format')
                                     or self._sole_format(data, url))
                     for key in dict.fromkeys(identity(link) for link in (url, data.get('current_origin')) if link):
@@ -686,18 +738,20 @@ class Library:
             db.execute('UPDATE jobs SET data=?,status=?,updated=? WHERE id=?',
                        (_dump(data, 'job'), status, time.time(), job))
 
-    def subscription(self, name, options, interval=3600, media_only=True, first_new=True):
+    def subscription(self, name, options, interval=3600, media_only=True, first_new=True, *, key=None):
         if interval not in settings.SCHEDULES:
             raise ValueError(msg('core.library.bad_interval'))
         options = dict(options)
         options['proxy'] = ''
-        key = uuid.uuid4().hex
+        key = key or uuid.uuid4().hex
+        if not isinstance(key, str) or not re.fullmatch('[0-9a-f]{32}', key):
+            raise ValueError('Invalid subscription id')
         data = dict(options=options, media_only=media_only, first_new=first_new,
                     initialized=False, last_check=None, last_error='', last_new=0)
         # (2.0.0) The name column holds the name the owner typed ('' for none: shown as the untitled one).
         name = name.strip()[:100]
         with self.db() as db:
-            db.execute('INSERT INTO subscriptions VALUES(?,?,?,?,?,?)',
+            db.execute('INSERT OR IGNORE INTO subscriptions VALUES(?,?,?,?,?,?)',
                        (key, name, 1, interval, time.time(), _dump(data, 'subscription')))
         return key
 
@@ -736,7 +790,8 @@ class Library:
         Downloads, archives and the job history are not touched.  True when the subscription existed."""
         if not isinstance(key, str) or not key:
             return False
-        with self.tx() as db:
+        from subscription_requests import SubscriptionRequests
+        with SubscriptionRequests(self).deleting(key), self.tx() as db:
             found = db.execute('DELETE FROM subscriptions WHERE id=?', (key,)).rowcount
             db.execute('DELETE FROM entries WHERE subscription=?', (key,))
             # The id is 32 ASCII hex digits: no JSON escape hides it from instr; each hit is compared exactly.
@@ -942,7 +997,9 @@ def _temporary(error):
     """(Library, warning): a throw-away database in the temp folder for this session."""
     folder = Path(tempfile.mkdtemp(prefix='ytdlp-history-'))
     atexit.register(shutil.rmtree, folder, ignore_errors=True)
-    return Library(folder / 'library.sqlite3'), msg('core.library.temporary', error=message_of(error))
+    store = Library(folder / 'library.sqlite3')
+    store.temporary = True
+    return store, msg('core.library.temporary', error=message_of(error))
 
 
 def _foreign(error) -> bool:

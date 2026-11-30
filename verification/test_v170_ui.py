@@ -147,6 +147,8 @@ class ScriptRunner:
                            'failed_urls': [], 'pending_urls': [], 'failed_path': None, 'archive_errors': [],
                            'bot_check': False})
 
+    enqueue_retry = _sandbox.fake_enqueue_retry
+
     def enqueue(self, urls, options=None, overrides=None):
         with self.lock:
             if self.closed:

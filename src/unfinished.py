@@ -375,6 +375,26 @@ def remove(entries, signatures) -> list[dict]:
     return [item for item in entries if signature(item) not in gone]
 
 
+def effective_results(results) -> list[dict]:
+    """An explicit retry supersedes earlier outcomes for its key/format, including media aliases.
+
+    Ordinary aliases retain the existing success-wins rule. A later explicit request is a new
+    intent (possibly another destination); an earlier skip cannot satisfy it. This is run-local
+    metadata only, never a change to the persisted unfinished-entry format.
+    """
+    results = list(results)
+    barriers = {(row.get('key'), row.get('format')): n for n, row in enumerate(results) if row.get('retry')}
+    effective = []
+    for n, row in enumerate(results):
+        if barriers.get((row.get('key'), row.get('format')), -1) > n:
+            continue
+        if row.get('media_keys'):
+            row = dict(row, media_keys=[key for key in row['media_keys']
+                                       if barriers.get((key, row.get('format')), -1) <= n])
+        effective.append(row)
+    return effective
+
+
 def merge(entries, results) -> list[dict]:
     """The list after a run.
 
@@ -390,7 +410,7 @@ def merge(entries, results) -> list[dict]:
        When the same download also finished in this run, it is not stored.
     3. Everything else stays as it is, in its order.
     """
-    results = list(results)
+    results = effective_results(results)
     finished = set()
     for result in results:
         if result.get('outcome') in FINISHED:

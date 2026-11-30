@@ -118,6 +118,8 @@ class FakeRunner:
     def download(self, urls, options, overrides=None):
         self.urls = list(urls)
 
+    enqueue_retry = _sandbox.fake_enqueue_retry
+
     def enqueue(self, urls, options=None, overrides=None):
         return list(urls)
 

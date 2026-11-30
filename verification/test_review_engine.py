@@ -30,6 +30,7 @@ import engine
 import formats
 import i18n
 import library
+import naming
 import paths
 import procutil
 import unfinished
@@ -445,12 +446,20 @@ class OtherFormatTests(EngineCase):
 
     def test_an_older_mp4_is_converted_and_kept(self):
         link = self.base + '/song.html'
-        for preset_id, extension in (('audio_mp3', '.mp3'), ('video_mkv', '.mkv')):
-            with self.subTest(preset=preset_id):
-                out = self.root / f'from-mp4-{preset_id}'
+        for preset_id, extension, same_work_name in (
+                ('audio_mp3', '.mp3', False), ('video_mkv', '.mkv', False),
+                ('audio_mp3', '.mp3', True), ('video_mkv', '.mkv', True)):
+            with self.subTest(preset=preset_id, same_work_name=same_work_name):
+                out = self.root / f'from-mp4-{preset_id}-{same_work_name}'
                 self.events = []
                 Runner.reset_pacing()
                 self.run_links([link], Options(out, formats.by_id('video_mp4').id, naming='title_id'))
+                if same_work_name:
+                    # Also model an old audio source, or a fully downloaded source of this MKV request.
+                    # The unmodified cases keep the real MP4 -> MP3/MKV user sequence above.
+                    source = next(out.glob('*.mp4'))
+                    scope = naming.video_scope(formats.by_id(preset_id), 'best')
+                    source.rename(source.with_name(source.name.replace(' [mp4-best]', ' [' + scope + ']' if scope else '')))
                 before = snapshot(out)
                 self.assertEqual([Path(name).suffix for name in before], ['.mp4'], before)
                 with unfinished.LOCK:
@@ -468,6 +477,15 @@ class OtherFormatTests(EngineCase):
                 added = sorted(set(after) - set(before))
                 self.assertEqual([Path(name).suffix for name in added], [extension], after)
                 final = str(out / added[0])
+                probe = subprocess.run(
+                    [str(paths.BIN / 'ffprobe.exe'), '-v', 'error', '-show_entries',
+                     'format=format_name:stream=codec_type', '-of', 'json', final],
+                    capture_output=True, text=True, encoding='utf-8', check=True, timeout=15,
+                    creationflags=procutil.HIDDEN, env=procutil.process_environment())
+                actual = json.loads(probe.stdout)
+                self.assertIn('mp3' if extension == '.mp3' else 'matroska', actual['format']['format_name'])
+                self.assertIn('audio' if extension == '.mp3' else 'video',
+                              [stream['codec_type'] for stream in actual['streams']])
                 self.assertEqual((done['success'], done['failed'], done['files']), (1, 0, [final]))
                 self.assertEqual((item_done['success'], item_done['path'], item_done['format']), (True, final, preset_id))
                 self.assertEqual([value['filepath'] for value in self.of('media')], [final])
@@ -475,7 +493,7 @@ class OtherFormatTests(EngineCase):
                 row = store.find_download([engine.QueueItem(1, link, Options(out)).key], preset_id)
                 self.assertEqual((row or {}).get('path'), final, 'the history holds the requested file')
                 logs = [str(line) for line in self.of('log')]
-                self.assertTrue(any(line.startswith(OTHER_FORMAT) for line in logs), logs)
+                self.assertEqual(any(line.startswith(OTHER_FORMAT) for line in logs), same_work_name, logs)
                 self.assertFalse(any(line.startswith(KEPT_EXISTING) for line in logs), logs)
                 self.assertEqual(media_files(paths.work_dir()), work_before, 'nothing is left in the work folder')
 

@@ -407,6 +407,7 @@ class ChannelMatrixTests(AppCase):
                 mock.patch('library_ui.messagebox') as dialogs:
             app.save_subscription()
         self.assertShown(dialogs.showwarning.call_args.args[1], shown, lang, 'subscription save dialog')
+        checked += self.subscription_error_channels(app, m, shown, lang)
         app.collected_pages = [{'url': PAGE, 'title': raw('List'), 'text': '', 'markdown': '', 'links': []}]
         app.archive_root.set(str(_sandbox.out('messages-ui-archive-root')))
         with mock.patch('library_ui.Archive') as archive, mock.patch('library_ui.messagebox') as dialogs:
@@ -442,6 +443,29 @@ class ChannelMatrixTests(AppCase):
                          'library.unreadable (refresh_history)')
         app.show_library_problem('')
         return checked + 10
+
+    def subscription_error_channels(self, app, m, shown, lang):
+        row = {'id': 'a' * 32, 'name': raw('feed'), 'pending': 0}
+        with mock.patch.object(app, 'selected_subscription', return_value=row), \
+                mock.patch.object(app, 'subscription_checking', return_value=False), \
+                mock.patch.object(app.library, 'delete_subscription', side_effect=OSError(m)), \
+                mock.patch('library_ui.messagebox') as dialogs:
+            dialogs.askyesno.return_value = True
+            app._delete_subscription()
+        self.assertShown(dialogs.showwarning.call_args.args[1], shown, lang, 'subscription delete dialog')
+        with mock.patch.object(app.subscription_requests, 'pending', return_value=['request']), \
+                mock.patch.object(app, 'history_write', side_effect=ValueError(m)):
+            app.restore_subscriptions()
+        self.assertShown(app.library_notice.full_text, i18n.t('library.subscription.recovery_failed', error=shown),
+                         lang, 'subscription recovery notice')
+        app.show_library_problem('')
+        return 2
+
+    def test_subscription_errors_in_english(self):
+        with _sandbox.language('en'):
+            app = self.make_app('messages-ui-subscription-recovery')
+            error = msg('core.library.request_invalid')
+            self.subscription_error_channels(app, error, messages.show(error), 'en')
 
     def test_en(self):
         self.run_matrix('en')

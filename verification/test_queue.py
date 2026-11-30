@@ -910,7 +910,8 @@ class NamingTests(QueueCase):
         self.assertEqual(self.names(), ['徐秉龙 - 双子 (2).opus', '徐秉龙 - 双子.opus'])
         self.assertEqual(self.of('file'), [str(self.out / '徐秉龙 - 双子.opus'), str(self.out / '徐秉龙 - 双子 (2).opus')])
         # A video preset with the clean style keeps the full title.
-        video = [{'name': 'C# Tutorial - Part 1 [Beginner] [v1].mkv', 'id': 'v1', 'title': 'C# Tutorial - Part 1 [Beginner]'}]
+        video = [{'name': 'C# Tutorial - Part 1 [Beginner] [mkv-best] [v1].mkv', 'id': 'v1',
+                  'title': 'C# Tutorial - Part 1 [Beginner]'}]
         self.run_real([Y2], video, options=engine.Options(self.out, formats.MODES[4], naming='clean'))
         self.assertIn('C# Tutorial - Part 1 [Beginner].mkv', self.names())
 
@@ -1215,9 +1216,11 @@ class FixRoundOneQueueTests(QueueCase):
         # skip_downloaded: the 720p file does not stand for the 1080p one; the best quality is the plain id.
         library = FakeLibrary({('youtube:AAA', 'video_mp4@720p'): {'exists': True, 'title': '视频', 'path': 'D:\\视频.mp4'}})
         self.events.clear(), self.commands.clear()
-        self.run_queue([short, Y1, Y2], [ok, ok], options=replace(hd, skip_downloaded=True),
-                       overrides={Y1: replace(full, skip_downloaded=True),
-                                  Y2: engine.Options(self.out, formats.MODES[6], skip_downloaded=True)}, library=library)
+        # The queue stub supplies the real-stream check too; test_video_resolution exercises ffprobe.
+        with mock.patch.object(engine, '_video_info', return_value={'width': 1280, 'height': 720}):
+            self.run_queue([short, Y1, Y2], [ok, ok], options=replace(hd, skip_downloaded=True),
+                           overrides={Y1: replace(full, skip_downloaded=True),
+                                       Y2: engine.Options(self.out, formats.MODES[6], skip_downloaded=True)}, library=library)
         self.assertEqual(self.started(), [Y1, Y2])
         self.assertEqual([call[1] for call in library.calls], ['video_mp4@720p', 'video_mp4@1080p', 'video_mp4'])
         # The unfinished list keeps the two apart as well.

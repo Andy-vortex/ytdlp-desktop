@@ -139,6 +139,19 @@ if str(SRC) in sys.path:
 sys.path.insert(0, str(SRC))
 
 
+def fake_enqueue_retry(runner, urls, options=None):
+    """The retry descriptor contract for UI tests whose Runner only records enqueue calls."""
+    from engine import QueueItem
+    accepted = runner.enqueue(urls, options)
+    result = []
+    for url in accepted:
+        runner._retry_sequence = getattr(runner, '_retry_sequence', 0) + 1
+        item = QueueItem(runner._retry_sequence, url, options)
+        result.append({'index': item.index, 'key': item.key, 'format': item.format,
+                       'url': item.url, 'playlist': item.options.playlist})
+    return result
+
+
 def out(*parts) -> Path:
     """OUT / parts, with the parent folder created."""
     path = OUT.joinpath(*parts)

@@ -1,8 +1,8 @@
 """File naming (1.6.0). Standard library and messages only (1.8.0: the notices are messages).
 
-The engine always writes its work name ``Title [id].ext`` (OUTPUT_TEMPLATE): that name is
-unique per video, so resuming a partial file and yt-dlp's own "already downloaded" check
-keep working.  When the file is finished the Runner renames it here, in Python, with
+The work name is ``Title [id].ext`` for audio and ``Title [mp4-720p] [id].ext`` for video.
+Video requests include their format and resolution so yt-dlp resumes or reuses only the
+same request. When the file is finished the Runner renames it here, in Python, with
 os.rename, which never replaces an existing file on Windows.
 """
 from __future__ import annotations
@@ -24,6 +24,24 @@ LOCK_TRIES = 3
 LOCK_PAUSE = 0.3
 
 
+def video_scope(preset, resolution) -> str:
+    """A stable work-file identity for a requested video format; audio keeps its old names."""
+    if getattr(preset, 'kind', None) != 'video':
+        return ''
+    quality = str(resolution).split(' / ', 1)[0]
+    return preset.id.removeprefix('video_') + '-' + quality
+
+
+def output_template(scope='') -> str:
+    return '%(title).140B [' + scope + '] [%(id)s].%(ext)s' if scope else OUTPUT_TEMPLATE
+
+
+def without_scope(title, scope) -> str | None:
+    """The site's title in a scoped work name, or None when it belongs to another request."""
+    suffix = ' [' + scope + ']'
+    return title[:-len(suffix)] if scope and title.endswith(suffix) else None
+
+
 def renames(style, playlist=False, archive_root='') -> bool:
     """Whether a finished file is renamed (and whether the engine may use a temp path).
 
@@ -34,7 +52,7 @@ def renames(style, playlist=False, archive_root='') -> bool:
     return style != 'title_id' and not playlist and not archive_root
 
 
-def target_stem(stem, media_id, style, audio=True):
+def target_stem(stem, media_id, style, audio=True, scope=''):
     """The final file stem for a work stem, or None when the file keeps its name."""
     media_id = '' if media_id is None else str(media_id)
     if style == 'title_id' or not media_id:
@@ -43,6 +61,10 @@ def target_stem(stem, media_id, style, audio=True):
     if not stem.endswith(suffix):
         return None
     base = stem[:-len(suffix)].rstrip()
+    if scope:
+        base = without_scope(base, scope)
+        if base is None:
+            return None
     if style == 'clean' and audio:
         cut = CLEAN_RULE.sub(r'\1', base).strip(' .')
         if len(cut) >= 2:
@@ -52,7 +74,7 @@ def target_stem(stem, media_id, style, audio=True):
     return base
 
 
-def finalize(path, media_id, style, audio=True, log=None, folder=None) -> str:
+def finalize(path, media_id, style, audio=True, log=None, folder=None, scope='') -> str:
     """Rename a finished file to its final name; returns the path the file has afterwards.
 
     Never raises and never overwrites: an existing target gives " (2)" ... " (99)".  A
@@ -70,7 +92,7 @@ def finalize(path, media_id, style, audio=True, log=None, folder=None) -> str:
 
     try:
         source = Path(path)
-        stem = target_stem(source.stem, media_id, style, audio)
+        stem = target_stem(source.stem, media_id, style, audio, scope)
         if stem is None:
             return str(path)
         for number in range(1, MAX_COPIES + 1):

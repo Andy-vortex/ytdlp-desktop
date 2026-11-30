@@ -133,6 +133,8 @@ TEXTS = {
         'The history (library.sqlite3) {problem}; it was kept unchanged as {target} (not deleted), and a new history starts.'),
     'core.library.no_job': ('找不到任务记录。', 'Task record not found.'),
     'core.library.not_v2': ('不是本版本的格式', "is not in this version's format"),
+    'core.library.request_invalid': ('订阅保存请求格式无效，原文件已保留。', 'The subscription save request is invalid; its original file is kept.'),
+    'core.library.request_too_large': ('订阅设置过大，请缩短网址或 CSS 范围后重试。', 'The subscription settings are too large. Shorten the URLs or CSS scope and try again.'),
     'core.library.temporary': ('历史记录本次不保存：{error}', 'History is not saved in this session: {error}'),
     'core.links.bad_line': (
         '第 {line} 行不是有效的 HTTP / HTTPS 链接。请每行填写一个链接。',

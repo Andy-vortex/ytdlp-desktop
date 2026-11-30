@@ -29,6 +29,7 @@ import applog
 import i18n
 import messages
 import settings
+from subscription_requests import SubscriptionRequests
 import ui_theme
 from collector import MAX_LINKS, CollectOptions
 from engine import BOT_CHECK_PATTERN, STALE_PATTERN, Options, explain_error
@@ -342,6 +343,7 @@ class LibraryUI:
         self.history_limit = HISTORY_PAGE
         self.history_search_after = None
         self.library, self.library_warning = open_library(path)
+        self.subscription_requests = SubscriptionRequests(self.library)
         if self.library_warning:
             self.append_log(self.library_warning)       # log file and log page
         self.collection_job = None
@@ -380,6 +382,7 @@ class LibraryUI:
         self.bind('<F5>', self.library_key_refresh, add='+')
         self.show_library_problem('')
         self.refresh_library()
+        self.after(0, self.restore_subscriptions)
         self.after(1500, self.subscription_tick)
 
     def library_key_refresh(self, _event=None):
@@ -1032,7 +1035,8 @@ class LibraryUI:
         if not isinstance(raw, dict):
             raise ValueError('no options')
         return Options.from_dict(raw, proxy=self.proxy.get().strip(), cookies=self.cookies.get().strip(),
-                                 batch_safe=self.batch_safe.get(), skip_downloaded=self.skip_downloaded.get(),
+                                 batch_safe=self.batch_safe.get(),
+                                 skip_downloaded=False if raw.get('force_download') is True else self.skip_downloaded.get(),
                                  archive_contexts=self.collection_contexts(urls) if raw.get('archive_root') else {})
 
     def save_subscription(self):
@@ -1045,14 +1049,16 @@ class LibraryUI:
             name = options.urls[0][:65]
             values = (name, asdict(options), self.subscription_interval.get(), self.subscription_media_only.get(),
                       self.subscription_first_new.get())
+            if getattr(self.library, 'temporary', False):
+                raise OSError(self.library_warning)
             try:
                 key = self.library.subscription(*values)
             except sqlite3.OperationalError as error:
                 if not is_busy(error):
                     raise
                 # (1.7.0 U1) Saved by the HistoryWriter once the library can be written; listed then.
-                library = self.library
-                self.history_writer.defer(lambda: library.subscription(*values))
+                request = self.subscription_requests.create(values)
+                self.history_writer.defer(lambda: self.subscription_requests.apply(request))
                 self.library_busy(error)
                 self.append_log(i18n.t('log.subscription.deferred', name=name))
                 return
@@ -1063,8 +1069,23 @@ class LibraryUI:
             self.library_tabs.set(TAB_SUBSCRIPTIONS)
             self.show_page('library')
             self.append_log(i18n.t('log.subscription.saved', name=name))
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, sqlite3.Error) as error:
             messagebox.showwarning(i18n.t('dialog.subscription.save_failed'), messages.error_text(error), parent=self)
+
+    def restore_subscriptions(self):
+        """Replay only this database's durable subscription creations, never temporary history."""
+        if getattr(self.library, 'temporary', False):
+            return
+        restored, problem = False, None
+        for request in self.subscription_requests.pending():
+            try:
+                restored = self.history_write(lambda request=request: self.subscription_requests.apply(request)) or restored
+            except (OSError, ValueError, sqlite3.Error) as error:
+                problem = i18n.t('library.subscription.recovery_failed', error=messages.error_text(error))
+        if restored:
+            self.refresh_library()
+        if problem:
+            self.show_library_problem(problem)
 
     def selected_subscription(self):
         selected = self.subscription_tree.selection()
@@ -1377,7 +1398,11 @@ class LibraryUI:
         if self.busy:
             self.subscription_hint(i18n.t('library.subscription.delete_task_busy'))
             return
-        found = self.library.delete_subscription(row['id'])
+        try:
+            found = self.library.delete_subscription(row['id'])
+        except OSError as error:
+            messagebox.showwarning(i18n.t('dialog.subscription.delete_failed'), messages.error_text(error), parent=self)
+            return
         self.subscription_backoff.pop(row['id'], None)
         self.refresh_library()
         if found:
