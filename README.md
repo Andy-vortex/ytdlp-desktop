@@ -45,10 +45,12 @@ Each release also carries `ytdlp-desktop-<version>-win64.release.json`, the reco
 ### What it does not do
 
 - Screen readers cannot use it: the controls are drawn by the toolkit, not native Windows controls.
-- Subtitles: only Chinese and English ones, embedded in the video; no separate subtitle file, no automatically generated subtitles.
-- Playlists: the whole list or the current item only; no range of items.
-- Cookies: only an exported cookies file; it never reads sign-ins from your browser.
+- Subtitles: only Chinese and English ones, embedded in the video; no separate subtitle file, no automatically generated subtitles. Settings keep it to one switch, with no sub-options for languages, files or auto subtitles, to keep the options few.
+- Playlists: the whole list or the current item only; no range of items. Two choices and no range field, to keep the options few.
+- Cookies: only an exported cookies file. The app uses just the one file you hand it and never reads the sign-ins your browser keeps for every site.
 - Folder and file names inside the archive are always Chinese (`媒体`, `转写稿`, `资料信息.json`, `网页正文.txt`); they are part of the data format.
+
+Other things considered and left out on purpose (in-app engine updates do not check the upstream signature, downloads have no overall time limit, there is no "partly done" status, CI runs only the quick tests, and a few more), with the reasons, are in section 8 of `docs/ARCHITECTURE.md` (in Chinese).
 
 ### Build and test
 
@@ -135,10 +137,12 @@ Design records of 1.x are in the tag `v1.8.1`.
 ### 不做什么
 
 - 读屏软件用不了：界面控件由工具包自己画出，不是 Windows 原生控件。
-- 字幕：只取中文和英文字幕，嵌入视频；不另存字幕文件，不取自动生成的字幕。
-- 播放列表：只能下整个列表或只下当前一条，不能选范围。
-- cookies：只接受导出的 cookies 文件，不读浏览器里的登录数据。
+- 字幕：只取中文和英文字幕，嵌入视频；不另存字幕文件，不取自动生成的字幕。设置里只有一个开关，不加语言、另存、自动字幕这些子选项，为的是选项少。
+- 播放列表：只能下整个列表或只下当前一条，不能选范围。只留这两个选择，不加范围输入，为的是选项少。
+- cookies：只接受导出的 cookies 文件。程序只用你交给它的那一个文件，不去读浏览器里所有网站的登录数据。
 - 归档里的文件夹名和文件名始终是中文（`媒体`、`转写稿`、`资料信息.json`、`网页正文.txt`），它们是数据格式的一部分。
+
+其余考虑过后不做的事（程序内更新不验上游签名、下载不设总时限、没有“部分完成”状态、CI 只跑快速测试等）和理由，见 `docs/ARCHITECTURE.md` 第 8 节。
 
 ### 构建与测试
 
