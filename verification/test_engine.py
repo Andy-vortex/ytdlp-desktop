@@ -232,13 +232,36 @@ class EngineTests(unittest.TestCase):
             command = build_command(URL, Options(out, MODES[6], '720p', proxy='http://127.0.0.1:1', cookies=str(cookies),
                                                  referers={URL: 'https://example.org/page'}, subtitles=True))
         order = ['-P', '-o', '--progress-template', '--print', '--extractor-retries', '--retry-sleep', '--sleep-requests',
-                 '--no-playlist', '--proxy', '--cookies', '--referer', '-f', '-S', '--merge-output-format', '--remux-video',
+                 '--no-playlist', '--cookies', '--referer', '-f', '-S', '--merge-output-format', '--remux-video',
                  '--embed-metadata', '--parse-metadata', '--embed-thumbnail', '--convert-thumbnails', '--embed-subs',
                  '--sub-langs', '--sleep-subtitles', '--']
         positions = [command.index(flag) for flag in order]
         self.assertEqual(positions, sorted(positions))
         self.assertEqual(command[-2:], ['--', URL])
         self.assertEqual(command[0], str(updater.engine_path()))
+
+    def test_the_proxy_is_never_on_the_command_line(self):
+        """(D2) The proxy reaches the engine through its environment (engine_environment): no option combination
+        puts --proxy, the address or its password into the command; a bad proxy is still refused."""
+        out = same_drive_folder()
+        proxy = 'http://someone:pa55word@127.0.0.1:1'
+        with tempfile.TemporaryDirectory() as directory:
+            cookies = Path(directory) / 'cookies.txt'
+            cookies.write_text('# Netscape HTTP Cookie File\n', encoding='utf-8')
+            for preset in formats.PRESETS:
+                for playlist in (False, True):
+                    for extra in ({}, dict(cookies=str(cookies), referers={URL: 'https://example.org/page'},
+                                           subtitles=True, archive_root='D:\\资料'),
+                                  dict(batch_safe=False, embed_metadata=False, embed_cover=False)):
+                        for given in (proxy, 'socks5h://someone:pa55word@127.0.0.1:1', ''):
+                            command = build_command(URL, Options(out, preset.id, playlist=playlist, proxy=given, **extra))
+                            where = (preset.id, playlist, sorted(extra), given)
+                            self.assertNotIn('--proxy', command, where)
+                            self.assertFalse(any('pa55word' in word or '127.0.0.1:1' in word for word in command), where)
+        for bad in ('ftp://127.0.0.1:1', 'http://'):
+            with self.assertRaises(ValueError):
+                build_command(URL, Options(out, proxy=bad))
+        self.assertNotIn('--proxy', engine.probe_args())
 
     # --- 1.6.0 WP2 step F: what the Runner reads from the engine's output
 
@@ -288,7 +311,7 @@ class EngineTests(unittest.TestCase):
     def test_probe_args_cover_every_option_block(self):
         arguments = engine.probe_args()
         for flag in ('--sleep-interval', '--embed-subs', '--embed-thumbnail', '--audio-quality', '--postprocessor-args',
-                     '--proxy', '--referer', '--yes-playlist', '--embed-metadata', '--parse-metadata', '--sleep-subtitles',
+                     '--referer', '--yes-playlist', '--embed-metadata', '--parse-metadata', '--sleep-subtitles',
                      '--sleep-requests', '--merge-output-format', '--remux-video', '-S', '-x', '--print', '--ignore-config'):
             self.assertIn(flag, arguments)
         self.assertNotIn('--', arguments)

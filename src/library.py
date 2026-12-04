@@ -20,18 +20,18 @@ from urllib.parse import urlsplit
 import uuid
 
 import formats
-import i18n                 # (1.7.0) the labels of the files written for the owner (I18N.md 8.8)
+import i18n                 # (1.7.0) the labels of the files written for the owner
 import messages
 from messages import message_of, msg, raw, stripped
 import paths
 import procutil
-import settings             # (2.0.0 S4) settings.SCHEDULES: the allowed subscription schedules
+import settings             # (2.0.0) settings.SCHEDULES: the allowed subscription schedules
 from urls import identity, link_key
 
 WRITE_CHECK_TIMEOUT = 2   # seconds open_library waits for another writer before it stops checking
 _log = logging.getLogger('YtDlpDesktop.library')
 
-# --- (1.7.0 U1) the busy timeout of the window's own thread ----------------------------------
+# --- (1.7.0) the busy timeout of the window's own thread ----------------------------------
 # Worker threads, the collector process and every other caller wait up to WORKER_TIMEOUT for a
 # lock held by another connection, as before.  The thread that runs the window (set_ui_thread)
 # never waits that long: another program holding library.sqlite3 (1.5.1 at the same time, a DB
@@ -77,7 +77,7 @@ def is_busy(error):
 
 @contextmanager
 def worker_wait(seconds):
-    """(1.7.0 fix round 1) Connections opened by the calling thread (not the window's) inside this
+    """(1.7.0) Connections opened by the calling thread (not the window's) inside this
     block wait at most ``seconds`` for a lock instead of WORKER_TIMEOUT: for a read whose failure
     the caller already handles (the Runner's "already downloaded" check, find_download, which then
     downloads as usual), so that another program's lock does not hold the download's start."""
@@ -99,7 +99,7 @@ def _timeout():
 
 @contextmanager
 def ui_wait(seconds):
-    """(1.7.0 fix round 1) The Library calls of the window's thread inside this block repeat a call
+    """(1.7.0) The Library calls of the window's thread inside this block repeat a call
     that met a lock for at most ``seconds`` instead of UI_WAIT: for a call whose busy result the
     caller handles calmly anyway (a write the HistoryWriter defers, a read whose failure keeps what
     is shown), so that a lock held by another program costs the window one try, not four.  0 = try
@@ -146,7 +146,7 @@ def _ui_retrying(method):
 # Keys of a download job's options that are not options of one download.
 JOB_OPTION_KEYS = ('urls', 'overrides', 'variants')
 
-# (2.0.0, S2-DESIGN.md 1.2) The text positions ("slots") of each record kind of the format-2 store:
+# (2.0.0) The text positions ("slots") of each record kind of the format-2 store:
 # a slot holds a message ({"k", "p"}, messages.to_json) or the text itself (a plain string, '' for
 # none); '*' walks the items of a list or the values of a dict.  Every read and write of a record
 # goes through _load / _dump with this table; nothing else in a record is read as a message.
@@ -163,7 +163,7 @@ _FOREIGN_CODES = (11, 26)   # SQLITE_CORRUPT, SQLITE_NOTADB: the file's content 
 
 
 class NotV2(sqlite3.OperationalError):
-    """(2.0.0, PLAN 3.10) A database with tables whose user_version is not 2 (1.5.1-1.8.1 wrote 0, a later
+    """(2.0.0; docs/DATA.md section 6) A database with tables whose user_version is not 2 (1.5.1-1.8.1 wrote 0, a later
     version may write 3).  An OperationalError without a busy code: Library() does not take it for a
     lock; open_library sets the file aside and starts a new library."""
 
@@ -210,7 +210,7 @@ def job_downloads(data):
 
     One entry per (link, format): the job's links with the job's options (or the link's
     own from 'overrides'), then the links that were added again in another format
-    ('variants', core fix review-e2e-4).  ``options`` is a plain options dict (no job keys);
+    ('variants').  ``options`` is a plain options dict (no job keys);
     ``done`` says whether that download finished: (link, format) is in the job's 'done' list.
     """
     data = data if isinstance(data, dict) else {}
@@ -240,7 +240,7 @@ def job_downloads(data):
 
 
 def title_parts(row) -> tuple:
-    """(2.0.0, S2-DESIGN.md 1.2) What a job's history title is made of; the structure only (no display
+    """(2.0.0) What a job's history title is made of; the structure only (no display
     call): ('subscription', name) | ('multi', title, n) | ('plain', title) | ('link', url) |
     ('multi_link', url, n).  ``row``: {'kind', 'title', 'data'}, the title column holding the owner's /
     the media's own text ('' or None: none), data['via'] == 'subscription' for a job a subscription
@@ -316,7 +316,7 @@ SCHEMA = '''
     CREATE TABLE IF NOT EXISTS downloads(key TEXT, format TEXT, url TEXT, title TEXT, path TEXT,
         finished REAL, job TEXT, PRIMARY KEY(key, format));
 '''
-HISTORY_PAGE = 300        # jobs per page of the history list (1.7.0 U2: more are loaded on request)
+HISTORY_PAGE = 300        # jobs per page of the history list (1.7.0: more are loaded on request)
 
 
 def _like(text):
@@ -324,7 +324,7 @@ def _like(text):
     return '%' + re.sub(r'([\\%_])', r'\\\1', str(text)) + '%'
 
 
-# (1.7.0 U2) The history search: the job's title or one of its links contains the text.  A
+# (1.7.0) The history search: the job's title or one of its links contains the text.  A
 # record that is not valid JSON is found by its title only (json_each would stop the query).
 _HISTORY_MATCH = ('''(title LIKE :pattern ESCAPE '\\' OR CASE WHEN json_valid(data) THEN EXISTS(
     SELECT 1 FROM json_each(data, '$.options.urls') WHERE json_each.value LIKE :pattern ESCAPE '\\')
@@ -340,7 +340,7 @@ class Library:
             with self.db():
                 pass
         except sqlite3.OperationalError as error:
-            # (1.7.0 U1) On the window's thread a lock held by another program does not stop the
+            # (1.7.0) On the window's thread a lock held by another program does not stop the
             # start: the file exists and is usable; the tables are made by the first call that
             # gets the lock (_ensure_schema).
             if not (on_ui_thread() and is_busy(error)):
@@ -394,7 +394,7 @@ class Library:
             db.close()
 
     def create_job(self, kind, title, options, subscription=None, via=None):
-        """A new job record (S2-DESIGN.md 1.2).  ``title``: the owner's / the source's own text ('' for
+        """A new job record.  ``title``: the owner's / the source's own text ('' for
         none: the history names the job after its links); ``via='subscription'`` for the job of a
         subscription check (its title is the subscription's name, '' for the untitled one)."""
         options = dict(options)
@@ -450,11 +450,11 @@ class Library:
 
     def history(self, limit=HISTORY_PAGE, search=''):
         """The newest ``limit`` jobs, newest first; with ``search``, only the jobs whose title or
-        one of whose links contains it (1.7.0 U2: the database filters, the list pages).
+        one of whose links contains it (1.7.0: the database filters, the list pages).
 
         A job still marked running whose process is gone is marked interrupted.  When that write
         meets a lock (another program holds the file), the row is shown interrupted anyway and
-        the next history() writes it (1.7.0 U1)."""
+        the next history() writes it (1.7.0)."""
         search = str(search or '').strip()
         with self.db() as db:
             if search:
@@ -468,7 +468,7 @@ class Library:
             except (ValueError, TypeError):
                 data = None
             if not isinstance(data, dict):
-                # (1.7.0 fix round 1) A record that is not a JSON object (never written by this
+                # (1.7.0) A record that is not a JSON object (never written by this
                 # program) is listed by its title with empty data, as the search's json_valid guard
                 # intends; its status is shown as stored and nothing is written to it.
                 row['data'] = {}
@@ -503,7 +503,7 @@ class Library:
         options, when they differ from the job's, to 'overrides' as before); a link that the
         job has already, added again in another format, goes to the additive list
         options['variants'] = [{url, format, options}] and leaves the first download's options
-        alone (core fix review-e2e-4).  The same link in the same format again (a retry, maybe
+        alone.  The same link in the same format again (a retry, maybe
         into another folder) updates its options as before.
         """
         options = data.setdefault('options', {})
@@ -658,7 +658,7 @@ class Library:
                 data['current_multi'] = bool(value.get('multi'))
             elif kind == 'title':
                 # The first title names the job, so the history shows a song instead of a link.
-                # (2.0.0, S2-DESIGN.md 1.2) The title column gets the media's own text; with several
+                # (2.0.0) The title column gets the media's own text; with several
                 # links, title_links keeps how many the job had at that moment ('<title> 等 n 条').
                 if isinstance(value, str) and value.strip() and not row['title']:
                     count = len((data.get('options') or {}).get('urls') or [])
@@ -688,7 +688,7 @@ class Library:
             elif kind == 'queued':
                 entries = value.get('items')
                 if isinstance(entries, list) and entries:
-                    # (1.7.0, q-minor-2) One entry per queued item, in queue order: the same link in
+                    # (1.7.0) One entry per queued item, in queue order: the same link in
                     # two formats keeps both (a link plus a variant), as when each 加入队列 is recorded
                     # on its own.  'overrides' is keyed by link and keeps the last format only.
                     for entry in entries:
@@ -716,9 +716,9 @@ class Library:
                     for key in dict.fromkeys(identity(link) for link in (url, data.get('current_origin')) if link):
                         db.execute('UPDATE entries SET pending=0 WHERE key=?', (key,))
                 if value.get('error'):
-                    # (1.8.0, C-F34) The error keeps its type (Message / Raw / plain text).  (2.0.0) With
+                    # (1.8.0) The error keeps its type (Message / Raw / plain text).  (2.0.0) With
                     # it the short reason the task row showed for that line, which the history note
-                    # shows (polish ui-wording-consistency-5); None when there was none.
+                    # shows; None when there was none.
                     error = value['error']
                     reason = value.get('reason')
                     reason = stripped(reason) if isinstance(reason, str) and reason.strip() else None
@@ -900,7 +900,7 @@ class Library:
         a row that parses but holds no wanted link is not read further (its slots), so a fault that
         only that would find is not raised for it.  Rows after the last wanted link was found are
         not read on either way, as before."""
-        prefilter = 4           # measured break-even of the two ways (1.8.1 design 1.1)
+        prefilter = 4           # measured break-even of the two ways (1.8.1)
         remaining, result = set(urls), {}
         if not remaining:
             return result
@@ -942,7 +942,7 @@ class Library:
         return result
 
 
-# (1.7.0 U1) Every public method that opens the database repeats itself briefly on the window's
+# (1.7.0) Every public method that opens the database repeats itself briefly on the window's
 # thread instead of waiting WORKER_TIMEOUT there (_ui_retrying); other threads are not affected.
 UI_RETRIED = ('create_job', 'job', 'change_job', 'collection_event', 'history', 'history_count', 'extend_job',
               'record_download', 'find_download', 'download_event', 'subscription',
@@ -964,7 +964,7 @@ def _prove_writable(path) -> None:
     rolled back, so the file itself stays as it was.  A database that is only busy
     (another writer is at work right now) counts as writable.
     """
-    # (1.7.0 U1) The window's thread does not wait 2 s for a lock here either: busy counts as writable.
+    # (1.7.0) The window's thread does not wait 2 s for a lock here either: busy counts as writable.
     db = sqlite3.connect(path, timeout=UI_DIRECT_TIMEOUT if on_ui_thread() else WRITE_CHECK_TIMEOUT,
                          isolation_level=None)
     try:
@@ -1016,7 +1016,7 @@ def _keep_aside(file) -> Path:
     file).  OSError when it cannot be: a -wal file is there (part of the content would stay behind), the
     file is in use (also by a connection in a transaction: Windows refuses the rename), every name is
     taken.  A hot -journal was already rolled back by SQLite when _opened read the file; a journal SQLite
-    does not take for hot holds nothing of the file and does not stop the rename (S2 review F4)."""
+    does not take for hot holds nothing of the file and does not stop the rename."""
     if file.with_name(file.name + '-wal').exists():
         raise OSError(msg('core.library.cannot_set_aside', path=os.fspath(file)))
     target = paths.set_aside(file, 'bad')
@@ -1028,7 +1028,7 @@ def _keep_aside(file) -> Path:
 def open_library(path=None):
     """(Library, warning).  The history is optional: when its file cannot be opened or
     cannot be written, a throw-away database in the temp folder serves this session and
-    the warning says so.  (2.0.0, PLAN 3.10) A file that is not a library of this version (NotV2,
+    the warning says so.  (2.0.0; docs/DATA.md section 6) A file that is not a library of this version (NotV2,
     damaged) is renamed to library.bad-<time>.sqlite3 in its folder and a new library starts in
     its place; the warning (core.library.kept_aside) says so."""
     try:
@@ -1099,7 +1099,7 @@ class Archive:
             data['title'] = context['title']
         if context.get('page'):
             page = context['page']
-            # (1.7.0) The labels are in the running language (zh: the 1.6.0 bytes); the file names stay (D10).
+            # (1.7.0) The labels are in the running language (zh: the 1.6.0 bytes); the file names stay.
             note = i18n.t('filetext.truncated_source') if page.get('text_truncated') else ''
             for filename, body in [('网页正文.txt', page.get('text', '')), ('网页正文.md', page.get('markdown', ''))]:
                 (folder / filename).write_text(i18n.t('filetext.page_text', title=messages.show(page['title']),
@@ -1132,7 +1132,7 @@ class Archive:
             raise ValueError(msg('core.archive.outside_root'))
         write_json(folder / '资料信息.json', dict(messages.write_slots(data, SLOTS['archive']), version=ARCHIVE_VERSION))
         # (1.7.0) The readme's labels are in the running language (zh: the 1.6.0 bytes); it is rewritten
-        # on every save, so a readme of the other language is replaced the next time (I18N.md 8.8).
+        # on every save, so a readme of the other language is replaced the next time.
         (folder / '阅读说明.txt').write_text(
             i18n.t('filetext.readme_head', title=messages.show(data['title']), url=data['url'], source=data['source'],
                    author=data.get('uploader') or i18n.t('filetext.author_unknown'))
@@ -1149,7 +1149,7 @@ class Archive:
         data = _archive_record(json.loads(paths.read_text(folder / '资料信息.json')))
         found = {key: metadata[key] for key in ('id', 'title', 'uploader', 'description', 'webpage_url', 'upload_date') if metadata.get(key) is not None}
         if isinstance(found.get('title'), str):
-            found['title'] = raw(found['title'])      # (1.8.0) the media's own title is raw text (P5)
+            found['title'] = raw(found['title'])      # (1.8.0) the media's own title is raw text
         data.update(found)
         relative = str(path.relative_to(folder))
         if relative not in data['files']:

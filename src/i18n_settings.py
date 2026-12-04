@@ -26,6 +26,7 @@ TEXTS = {
     'log.engine_restored': ('已恢复内置引擎：yt-dlp {version}', 'Built-in engine restored: yt-dlp {version}'),
     'log.restart_restored': ('已恢复重启前的输入内容。', 'The input from before the restart was restored.'),
     'log.update_failed': ('更新失败：{error}', 'Update failed: {error}'),
+    'settings.about.manual': ('使用说明', 'Manual'),
     'settings.appearance.dark': ('深色', 'Dark'),
     'settings.appearance.light': ('浅色', 'Light'),
     'settings.appearance.system': ('跟随系统', 'System'),

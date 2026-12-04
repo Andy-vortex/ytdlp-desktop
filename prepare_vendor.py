@@ -4,7 +4,10 @@
                                              fill vendor/ (the archives stay in build/vendor-cache, never in vendor/)
     python prepare_vendor.py --update        look up the newest yt-dlp and Deno releases and the newest month-end
                                              FFmpeg build and rewrite vendor.lock.json only; vendor/ is not
-                                             changed (review the new lock, then run python prepare_vendor.py)
+                                             changed (review the new lock, then run python prepare_vendor.py);
+                                             (2.0.6) the new yt-dlp must be the one its release's signed
+                                             SHA2-256SUMS lists (OpenPGP signature by the pinned upstream key,
+                                             made no earlier than the day before the tag's date, key not revoked)
     python prepare_vendor.py --record-local  offline: record the files now in vendor/ (yt-dlp.exe and vendor/bin,
                                              with their SHA-256) in vendor/manifest.json, without downloading
 
@@ -25,6 +28,7 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
+import base64
 from contextlib import contextmanager
 import datetime
 import hashlib
@@ -656,6 +660,233 @@ def _record_local(vendor: Path) -> list:
     return ordered
 
 
+# ------------------------------------------------------------------ --update: yt-dlp's OpenPGP signature (2.0.6)
+# yt-dlp signs SHA2-256SUMS of every release (SHA2-256SUMS.sig, a detached OpenPGP v4 signature) with the key in
+# public.key at the root of its repository.  --update checks that signature against this pinned fingerprint before
+# it writes a new pin.  Only what upstream uses is supported: v4, RSA, SHA-256 or SHA-512.  If upstream ever changes
+# its key, check the new key by hand and change the constant here.
+# The signature is tied to the tag by its creation time: SHA2-256SUMS names no version, so an older genuinely signed
+# list could otherwise stand under a newer tag.  A revocation packet after the key refuses it (the revocation itself
+# is not verified: refusing wrongly is the safe side).  Key expiry is not checked.
+YTDLP_SIGNING_KEY = 'AC0CBBE6848D6A873464AF4E57CF65933B5A7581'
+YTDLP_TAG = re.compile(r'(\d{4})\.(\d{1,2})\.(\d{1,2})(?:\.\d+)?')     # 2026.11.23, or 2026.11.23.1
+SIGNATURE_FILES = ('SHA2-256SUMS', 'SHA2-256SUMS.sig', 'public.key')
+PGP_HASHES = {8: ('sha256', bytes.fromhex('3031300d060960864801650304020105000420')),     # RFC 4880 5.2.2
+              10: ('sha512', bytes.fromhex('3051300d060960864801650304020305000440'))}
+
+
+def pgp_packets(data: bytes) -> list:
+    """[(tag, body)] of the OpenPGP packets in ``data`` (RFC 4880 4.2: old and new headers, no partial lengths)."""
+    found, at = [], 0
+    while at < len(data):
+        head = data[at]
+        if not head & 0x80:
+            raise ValueError('not an OpenPGP packet')
+        if head & 0x40:                                    # new format
+            tag, first, at = head & 0x3F, data[at + 1], at + 2
+            if first < 192:
+                length = first
+            elif first < 224:
+                length, at = ((first - 192) << 8) + data[at] + 192, at + 1
+            elif first == 255:
+                length, at = int.from_bytes(data[at:at + 4], 'big'), at + 4
+            else:
+                raise ValueError('partial body lengths are not supported')
+        else:                                              # old format
+            tag, kind, at = (head >> 2) & 0x0F, head & 3, at + 1
+            if kind == 3:
+                raise ValueError('indeterminate lengths are not supported')
+            size = (1, 2, 4)[kind]
+            length, at = int.from_bytes(data[at:at + size], 'big'), at + size
+        if at + length > len(data):
+            raise ValueError('a packet is cut off')
+        found.append((tag, data[at:at + length]))
+        at += length
+    return found
+
+
+def pgp_mpi(data: bytes, at: int) -> tuple:
+    """(value, position after it) of the multiprecision integer at ``at``."""
+    size = (int.from_bytes(data[at:at + 2], 'big') + 7) // 8
+    if at + 2 + size > len(data):
+        raise ValueError('a number is cut off')
+    return int.from_bytes(data[at + 2:at + 2 + size], 'big'), at + 2 + size
+
+
+def pgp_armored_packets(armored: str) -> list:
+    """pgp_packets of an ASCII-armored public key block."""
+    lines = armored.strip().splitlines()
+    if not lines or lines[0].strip() != '-----BEGIN PGP PUBLIC KEY BLOCK-----':
+        raise ValueError('not an ASCII-armored public key block')
+    blank = next(index for index, line in enumerate(lines) if not line.strip())       # the end of the armor headers
+    body = []
+    for line in lines[blank + 1:]:
+        if line.startswith(('=', '-----END')):
+            break
+        body.append(line.strip())
+    return pgp_packets(base64.b64decode(''.join(body), validate=True))
+
+
+def pgp_fingerprint(packet: bytes) -> str:
+    """The v4 fingerprint of a key or subkey packet body (RFC 4880 12.2)."""
+    return hashlib.sha1(b'\x99' + len(packet).to_bytes(2, 'big') + packet).hexdigest().upper()
+
+
+def pgp_public_keys(armored: str) -> dict:
+    """{fingerprint: (n, e)} of the v4 RSA keys and subkeys in an ASCII-armored public key block."""
+    keys = {}
+    for tag, packet in pgp_armored_packets(armored):
+        if tag in (6, 14) and packet[:1] == b'\x04' and packet[5] in (1, 3):           # v4 RSA key or subkey
+            n, at = pgp_mpi(packet, 6)
+            e, _ = pgp_mpi(packet, at)
+            keys[pgp_fingerprint(packet)] = (n, e)
+    return keys
+
+
+def pgp_revoked(armored: str) -> set:
+    """Fingerprints of the v4 keys in an ASCII-armored public key block that a revocation follows: a key revocation
+    (signature type 0x20) anywhere after a primary key and before the next one revokes it and its subkeys; a subkey
+    revocation (0x28) after a subkey and before the next key revokes that subkey.  Only the presence counts: the
+    revocation signatures are not verified."""
+    revoked, primary, subkey, subkeys = set(), None, None, {}
+    for tag, packet in pgp_armored_packets(armored):
+        if tag in (6, 14):
+            fingerprint = pgp_fingerprint(packet) if packet[:1] == b'\x04' else None
+            if tag == 6:
+                primary, subkey = fingerprint, None
+            else:
+                subkey = fingerprint
+                subkeys.setdefault(primary, []).append(fingerprint)
+        elif tag == 2 and len(packet) > 2:
+            kind = packet[1] if packet[0] == 4 else packet[2] if packet[0] in (2, 3) else None
+            if kind == 0x20 and primary:
+                revoked.add(primary)
+            elif kind == 0x28 and subkey:
+                revoked.add(subkey)
+    for key in list(revoked):
+        revoked.update(fingerprint for fingerprint in subkeys.get(key, []) if fingerprint)
+    return revoked
+
+
+def pgp_signature(data: bytes) -> dict:
+    """The facts of a binary detached signature: one v4 signature packet of a binary document, made with RSA and
+    SHA-256 or SHA-512.  Anything else raises ValueError('unsupported ...').  'created' (seconds since 1970, UTC)
+    only from the hashed subpackets: the unhashed ones are not covered by the signature."""
+    packets = pgp_packets(data)
+    if len(packets) != 1 or packets[0][0] != 2:
+        raise ValueError('unsupported: the file is not one OpenPGP signature packet')
+    body = packets[0][1]
+    if body[0] != 4 or body[1] != 0x00 or body[2] not in (1, 3) or body[3] not in PGP_HASHES:
+        raise ValueError(f'unsupported signature (version {body[0]}, type {body[1]}, public-key algorithm {body[2]}, '
+                         f'hash algorithm {body[3]}); only v4 RSA signatures of a binary document with SHA-256 or '
+                         'SHA-512 are checked')
+    hashed_end = 6 + int.from_bytes(body[4:6], 'big')
+    unhashed_end = hashed_end + 2 + int.from_bytes(body[hashed_end:hashed_end + 2], 'big')
+    value, _ = pgp_mpi(body, unhashed_end + 2)                 # after the left 16 bits of the digest
+    facts = {'hash': body[3], 'hashed_part': body[:hashed_end], 'value': value}
+    for start, end in ((6, hashed_end), (hashed_end + 2, unhashed_end)):
+        at = start
+        while at < end:                                         # subpackets (RFC 4880 5.2.3.1)
+            first = body[at]
+            if first < 192:
+                length, at = first, at + 1
+            elif first < 255:
+                length, at = ((first - 192) << 8) + body[at + 1] + 192, at + 2
+            else:
+                length, at = int.from_bytes(body[at + 1:at + 5], 'big'), at + 5
+            kind, content = body[at] & 0x7F, body[at + 1:at + length]
+            if kind == 33 and content[:1] == b'\x04':           # issuer fingerprint
+                facts['issuer_fingerprint'] = content[1:].hex().upper()
+            elif kind == 16:                                    # issuer key ID
+                facts.setdefault('issuer', content.hex().upper())
+            elif kind == 2 and start == 6 and len(content) == 4:   # signature creation time, hashed only
+                facts['created'] = int.from_bytes(content, 'big')
+            at += length
+    return facts
+
+
+def pgp_verified(key: tuple, signature: dict, signed: bytes) -> bool:
+    """RFC 4880 5.2.4 (v4 digest) and RSASSA-PKCS1-v1_5: pow(s, e, n) must be the encoded digest, byte for byte."""
+    n, e = key
+    name, prefix = PGP_HASHES[signature['hash']]
+    part = signature['hashed_part']
+    digest = hashlib.new(name, signed + part + b'\x04\xff' + len(part).to_bytes(4, 'big')).digest()
+    size = (n.bit_length() + 7) // 8
+    if not 0 < signature['value'] < n or size < len(prefix) + len(digest) + 11:
+        return False
+    expected = b'\x00\x01' + b'\xff' * (size - len(prefix) - len(digest) - 3) + b'\x00' + prefix + digest
+    return pow(signature['value'], e, n).to_bytes(size, 'big') == expected
+
+
+def check_ytdlp_signature(found: dict, cache: Path) -> None:
+    """Download SHA2-256SUMS and SHA2-256SUMS.sig of the yt-dlp release ``found`` (from latest_release) and
+    public.key of the same tag; the signature must be good and made by YTDLP_SIGNING_KEY, no revocation may follow
+    that key in public.key, the signature must be made no earlier than the day before the tag's date (00:00 UTC),
+    and the line of yt-dlp.exe in SHA2-256SUMS must equal GitHub's digest.  Any failure raises PrepareError naming
+    it; there is no way past."""
+    tag = found['tag']
+    stop = f'; {LOCK.name} was not written'
+    match = YTDLP_TAG.fullmatch(tag)
+    try:
+        day = datetime.date(*(int(part) for part in match.groups())) if match else None
+    except ValueError:
+        day = None
+    if day is None:
+        raise PrepareError(f'yt-dlp {tag}: the tag is not a date (YYYY.MM.DD), so the signature cannot be tied to '
+                           f'this release{stop}')
+    earliest = datetime.datetime.combine(day, datetime.time(), datetime.timezone.utc) - datetime.timedelta(days=1)
+    folder = cache / 'yt-dlp' / tag / 'signature'
+    urls = {'SHA2-256SUMS': f'https://github.com/yt-dlp/yt-dlp/releases/download/{tag}/SHA2-256SUMS',
+            'SHA2-256SUMS.sig': f'https://github.com/yt-dlp/yt-dlp/releases/download/{tag}/SHA2-256SUMS.sig',
+            'public.key': f'https://raw.githubusercontent.com/yt-dlp/yt-dlp/{tag}/public.key'}
+    data = {}
+    for name in SIGNATURE_FILES:
+        try:
+            data[name] = download(urls[name], folder / name, None).read_bytes()
+        except OSError as error:
+            raise PrepareError(f'yt-dlp {tag}: {name} cannot be downloaded ({error}), so the release signature '
+                               f'cannot be checked{stop}') from None
+    try:
+        keys = pgp_public_keys(data['public.key'].decode('ascii'))     # UnicodeDecodeError is a ValueError
+    except (ValueError, IndexError, StopIteration) as error:
+        raise PrepareError(f'yt-dlp {tag}: public.key cannot be read ({error}){stop}') from None
+    if YTDLP_SIGNING_KEY not in keys:
+        raise PrepareError(f'yt-dlp {tag}: public.key does not hold the pinned key {YTDLP_SIGNING_KEY} (it holds '
+                           f'{", ".join(keys) or "no RSA key"}). If upstream changed its key, check the new one by '
+                           f'hand and change YTDLP_SIGNING_KEY in prepare_vendor.py{stop}')
+    if YTDLP_SIGNING_KEY in pgp_revoked(data['public.key'].decode('ascii')):
+        raise PrepareError(f'yt-dlp {tag}: public.key holds a revocation of the pinned key {YTDLP_SIGNING_KEY} (not '
+                           f'verified; check upstream\'s key by hand){stop}')
+    try:
+        signature = pgp_signature(data['SHA2-256SUMS.sig'])
+    except (ValueError, IndexError) as error:
+        raise PrepareError(f'yt-dlp {tag}: SHA2-256SUMS.sig: {error}{stop}') from None
+    signer = signature.get('issuer_fingerprint') or signature.get('issuer')
+    if signer not in (YTDLP_SIGNING_KEY, YTDLP_SIGNING_KEY[-16:]):          # fingerprint, or its key ID
+        raise PrepareError(f'yt-dlp {tag}: SHA2-256SUMS.sig was made by {signer or "an unnamed key"}, not by the '
+                           f'pinned key {YTDLP_SIGNING_KEY}{stop}')
+    if not pgp_verified(keys[YTDLP_SIGNING_KEY], signature, data['SHA2-256SUMS']):
+        raise PrepareError(f'yt-dlp {tag}: the signature of SHA2-256SUMS does not verify with the pinned key '
+                           f'{YTDLP_SIGNING_KEY}{stop}')
+    if 'created' not in signature:
+        raise PrepareError(f'yt-dlp {tag}: SHA2-256SUMS.sig has no signed creation time, so it cannot be tied to '
+                           f'this release{stop}')
+    created = datetime.datetime.fromtimestamp(signature['created'], datetime.timezone.utc)
+    if created < earliest:
+        raise PrepareError(f'yt-dlp {tag}: SHA2-256SUMS was signed on {created:%Y-%m-%d %H:%M:%S} UTC, before '
+                           f'{earliest:%Y-%m-%d} (the day before the tag\'s date): an older signed list does not '
+                           f'stand for this release{stop}')
+    listed = [line.split() for line in data['SHA2-256SUMS'].decode('utf-8', 'replace').splitlines()]
+    listed = [parts[0].lower() for parts in listed if len(parts) == 2 and parts[1].lstrip('*') == found['asset']]
+    if len(listed) != 1:
+        raise PrepareError(f'yt-dlp {tag}: the signed SHA2-256SUMS has {len(listed)} lines for {found["asset"]}, '
+                           f'expected one{stop}')
+    if listed[0] != found['sha256']:
+        raise PrepareError(f'yt-dlp {tag}: the signed SHA2-256SUMS gives {found["asset"]} the SHA-256 {listed[0]}, '
+                           f'but GitHub\'s digest is {found["sha256"]}{stop}')
+    say(f'yt-dlp {tag}: SHA2-256SUMS is signed by {YTDLP_SIGNING_KEY} and lists {found["asset"]} with GitHub\'s digest')
+
+
 # ------------------------------------------------------------------ --update
 
 def latest_release(repository: str, pattern) -> dict:
@@ -706,6 +937,7 @@ def update_lock(lock: Path = LOCK, cache: Path = CACHE, today: datetime.date | N
     found = {'yt-dlp': latest_release(REPOSITORIES['yt-dlp'], ASSETS['yt-dlp']),
              'deno': latest_release(REPOSITORIES['deno'], ASSETS['deno']),
              'ffmpeg': month_end_ffmpeg(today)}
+    check_ytdlp_signature(found['yt-dlp'], Path(cache))     # (2.0.6) before anything is written
     try:
         old = {tool['name']: tool for tool in load_lock(lock)}
     except PrepareError:

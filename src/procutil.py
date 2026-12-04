@@ -415,7 +415,7 @@ def focus_window(title_suffix, timeout=3.0) -> bool:
         time.sleep(0.2)
 
 
-# --- restart (1.7.0, I18N.md 6.3) ---------------------------------------------------------
+# --- restart (1.7.0) ---------------------------------------------------------
 
 SYNCHRONIZE = 0x00100000
 WAIT_OBJECT_0 = 0

@@ -541,13 +541,131 @@ class TaskAreaTests(AppCase):
             app.open_row_menu()         # Shift+F10 / the menu key
         self.assertEqual(labels(popup.call_args[0][1]()), labels(app.row_menu_items(2)))
 
+    def test_a_waiting_row_is_withdrawn_while_a_download_runs(self):
+        """(F1) 移除 during a download: only a row that has not started; the engine is asked (Runner.withdraw with
+        the row's item number); the row stays, marked 已移出, and the rows keep their numbers; the unfinished
+        entry of the same link and format goes, as with 移除 while idle.  A row that has just started (withdraw
+        says False) stays as it is.  After the job the withdrawn row keeps its mark and 移除 takes it away."""
+        import unfinished
+        links = ['https://example.org/w-a', 'https://example.org/w-b', 'https://example.org/w-c']
+        options = engine.Options(_sandbox.out('page-download', 'withdraw'))
+        unfinished.save([unfinished.entry(links[1], options.to_dict(), 'failed')])
+        app = self.make_app(visible=False)
+        app.unfinished = unfinished.load()
+        asked = []
+
+        class WithdrawRunner(FakeRunner):
+            answer = True
+
+            def withdraw(self, index, url):
+                asked.append((index, url))
+                return self.answer
+        with mock.patch.object(ui_download, 'Runner', WithdrawRunner):
+            self.assertTrue(app.launch(links, options))
+            app.handle('item', {'index': 1, 'total': 3, 'url': links[0], 'key': 'k', 'format': 'f', 'origin': links[0],
+                                'multi': False})
+            self.assertEqual([model['state'] for model in app.row_model], ['active', 'waiting', 'waiting'])
+            self.assertEqual(enabled(app.row_menu_items(0))[-1], False, 'the running row: only 停止')
+            self.assertEqual(enabled(app.row_menu_items(1))[-1], True, 'a row that has not started')
+            app.remove_row(0)
+            self.assertEqual(asked, [], 'the running row is never offered to withdraw')
+            app.row_menu_items(1)[-1].command()
+            self.assertEqual(asked, [(2, links[1])], "the item number is the row index + 1, with the row's own link")
+            self.assertEqual([model['state'] for model in app.row_model], ['active', 'removed', 'waiting'])
+            self.assertEqual([model['index'] for model in app.row_model], [0, 1, 2], 'no row moves')
+            self.assertTrue(pump(app, lambda: len(app.rows) >= 2))
+            self.assertEqual(app.rows[1]['badge'].cget('text'), zh_t('download.chip.cleared'))
+            self.assertEqual(ui_theme.full_text(app.rows[1]['detail']), '02')
+            self.assertEqual(app.unfinished, [], 'the stored entry of the link and format goes')
+            self.assertEqual(unfinished.load(), [])
+            self.assertEqual(enabled(app.row_menu_items(1)), [False, False, True, False, False, False])
+            app.runner.answer = False
+            app.remove_row(2)
+            self.assertEqual(asked, [(2, links[1]), (3, links[2])])
+            self.assertEqual(app.row_model[2]['state'], 'waiting', 'it had just started: nothing changes')
+            app.runner.release.set()
+            app.handle('done', {'success': 0, 'failed': 0, 'files': [], 'cancelled': True, 'pending_urls': []})
+        self.assertEqual([model['state'] for model in app.row_model], ['stopped', 'removed', 'unstarted'])
+        self.assertEqual(enabled(app.row_menu_items(1)), [False, False, True, False, False, True])
+        app.remove_row(1)
+        self.assertEqual([model['url'] for model in app.row_model], [links[0], links[2]])
+
+    def test_removing_a_row_withdraws_only_its_own_link(self):
+        """(2.0.6) Two spellings of one video in one job (继续 in the history can bring both back): the engine
+        runs the second as a duplicate of the first.  移除 of a waiting row takes out that row's own link or
+        nothing, never the link of another row; and the rows are the engine's items, one row per item."""
+        first = 'https://youtu.be/AAAAAAAAAAA'
+        alias = 'https://www.youtube.com/watch?v=AAAAAAAAAAA'
+        last = 'https://example.org/w-last'
+        options = engine.Options(_sandbox.out('page-download', 'alias'))
+        app = self.make_app(visible=False)
+        started, release = threading.Event(), threading.Event()
+
+        class HeldRunner(engine.Runner):
+            """The real queue; the engine run of the first item waits until the test releases it."""
+
+            def _run_once(self, command, index, total, files):
+                if index == 1:
+                    started.set()
+                    release.wait(10)
+                return 1, False, None
+
+            def _wait(self, seconds, index, total, reason):
+                return True
+        with mock.patch.object(ui_download, 'Runner', HeldRunner), \
+                mock.patch.object(engine, 'PACE_SECONDS', (0, 0)):
+            try:
+                self.assertTrue(app.launch([first, alias, last], options))
+                self.assertTrue(started.wait(10), 'the first item runs')
+                runner = app.runner
+                rows = [model['url'] for model in app.row_model]
+                app.remove_row(1)
+                marked = [model['url'] for model in app.row_model if model['state'] == 'removed']
+            finally:
+                release.set()
+            app.worker.join(10)
+        self.assertFalse(app.worker.is_alive())
+        withdrawn = [item.url for item in runner.items if item.state == 'removed']
+        self.assertEqual(withdrawn, marked, 'the engine took out exactly the link of the row marked 已移出')
+        self.assertLessEqual(set(withdrawn), {rows[1]}, "only the removed row's own link, or nothing")
+        self.assertEqual(rows, [item.url for item in runner.items], 'row n is item n')
+        self.assertEqual(rows, [first, last])
+        self.assertEqual(withdrawn, [last])
+        self.assertTrue(pump(app, lambda: not app.busy), 'the job ends')
+
+    def test_a_list_link_that_failed_after_saving_files_says_how_many(self):
+        """(B1) A playlist, search or channel row that failed after it saved files: the count first, then the
+        reason; still 失败.  A single link that failed, a list that saved nothing and a stopped list: unchanged."""
+        app = self.make_app(visible=False)
+        links = ['https://example.org/list', 'https://example.org/single', 'https://example.org/empty',
+                 'https://example.org/stopped']
+        app.populate_queue(links)
+
+        def run(index, multi, **done):
+            app.handle('item', {'index': index, 'total': 4, 'url': links[index - 1], 'key': 'k', 'format': 'f',
+                                'origin': links[index - 1], 'multi': multi})
+            app.handle('item_done', {'index': index, 'url': links[index - 1], 'title': '', 'path': '', 'error': '',
+                                     'reason': None, 'stale_engine': False, 'skipped': '', 'bot_check': False,
+                                     'cancelled': False, 'success': False, 'files': 0, **done})
+            return app.row_model[index - 1]
+        see_log = zh_t('download.detail.see_log')
+        row = run(1, True, files=2)
+        self.assertEqual((row['state'], row['detail']),
+                         ('failed', zh_t('download.detail.failed_files', files=2, reason=see_log)))
+        row = run(2, False, files=1)
+        self.assertEqual((row['state'], row['detail']), ('failed', see_log))
+        row = run(3, True, files=0)
+        self.assertEqual((row['state'], row['detail']), ('failed', see_log))
+        row = run(4, True, files=3, cancelled=True)
+        self.assertEqual((row['state'], row['detail']), ('stopped', zh_t('download.detail.kept')))
+
     # (final review, honesty 5) The key of each row chip, pinned here (golden is recorded in Chinese, where
     # download.chip.done and library.state.completed read the same): checked in English, where they differ.
     ROW_CHIP_KEYS = {'waiting': 'download.chip.waiting', 'active': 'download.chip.active',
                      'done': 'download.chip.done', 'failed': 'download.chip.failed',
                      'stopped': 'download.chip.stopped', 'unstarted': 'download.chip.unstarted',
                      'blocked': 'download.chip.blocked', 'skipped': 'download.chip.skipped',
-                     'unfinished': 'common.unfinished'}
+                     'unfinished': 'common.unfinished', 'removed': 'download.chip.cleared'}
 
     def test_row_chips_in_english(self):
         self.assertEqual(set(self.ROW_CHIP_KEYS), set(ui_download.STATE_LOOK))

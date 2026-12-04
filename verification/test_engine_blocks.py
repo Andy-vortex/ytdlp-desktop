@@ -353,7 +353,25 @@ class CooledTests(unittest.TestCase):
         self.assertEqual(self.logged(events), ['core.engine.rate_limited_out'])
 
     def test_a_link_enqueued_meanwhile_counts_as_waiting(self):
-        runner, _events, waited, _left = self.runner([(1, True, None)] * 3, pending=False, inbox=['queued'])
+        runner, _events, waited, _left = self.runner([(1, True, None)] * 3, pending=False,
+                                                     inbox=[types.SimpleNamespace(state='pending')])
+        runner._cooled(['cmd'], 1, [])
+        self.assertEqual(waited[-1][1], 'core.wait.rate_queue')
+
+    def test_withdrawn_links_do_not_pause_the_queue(self):
+        # (F1) Everything that waited was withdrawn (Runner.withdraw), in the queue and in the inbox:
+        # the used-up item fails without the queue pause.
+        runner, events, waited, _left = self.runner([(1, True, None)] * 3, pending=False,
+                                                    inbox=[types.SimpleNamespace(state='removed')])
+        runner.items.append(types.SimpleNamespace(state='removed'))
+        self.assertEqual(runner._cooled(['cmd'], 1, []), (1, False))
+        self.assertEqual([key for _seconds, key, _params in waited], ['core.wait.rate_retry'] * 2)
+        self.assertEqual(self.logged(events), ['core.engine.rate_limited_out'])
+
+    def test_a_pending_link_beside_withdrawn_ones_still_pauses_the_queue(self):
+        runner, _events, waited, _left = self.runner([(1, True, None)] * 3, pending=False,
+                                                     inbox=[types.SimpleNamespace(state='removed'),
+                                                            types.SimpleNamespace(state='pending')])
         runner._cooled(['cmd'], 1, [])
         self.assertEqual(waited[-1][1], 'core.wait.rate_queue')
 
@@ -501,6 +519,44 @@ class MergeTests(unittest.TestCase):
         logged = [call.args[0] for call in logger.exception.call_args_list]
         self.assertIn('queued event failed', logged)
         self.assertNotIn('queued', [kind for kind, _value in events])
+
+    def test_withdrawn_links_are_not_stored_and_not_pending(self):
+        """(F1) Links withdrawn before their turn (one in the queue, one still in the inbox) never run,
+        are not stored in the unfinished list and are not in pending_urls; the other links are."""
+        events, ran = [], []
+        first, second, third = (f'https://media.example.invalid/w{n}' for n in (1, 2, 3))
+        late, kept = 'https://media.example.invalid/w-late', 'https://media.example.invalid/w-kept'
+        runner = engine.Runner(lambda kind, value: events.append((kind, value)))
+        engine.Runner.reset_pacing()
+
+        def run_once(command, index, total, files):
+            ran.append(index)
+            if index == 1:
+                self.assertEqual(runner.enqueue([late, kept]), [late, kept])
+                self.assertFalse(runner.withdraw(2, third), 'item 2 is another link: nothing is withdrawn')
+                self.assertFalse(runner.withdraw(4, kept), 'item 4 is another link: nothing is withdrawn')
+                self.assertTrue(runner.withdraw(2, second), 'a pending link in the queue')
+                self.assertTrue(runner.withdraw(4, late), 'a pending link still in the inbox')
+                self.assertFalse(runner.withdraw(1, first), 'the running link')
+                self.assertFalse(runner.withdraw(2, second), 'already withdrawn')
+                self.assertFalse(runner.withdraw(9, second), 'no such link')
+            return 1, False, None
+        with mock.patch.object(engine, 'PACE_SECONDS', (0, 0)), \
+                mock.patch.object(runner, '_run_once', side_effect=run_once), \
+                mock.patch.object(runner, '_wait', return_value=True):
+            runner.download([first, second, third], engine.Options(_sandbox.out('engine-blocks'), batch_safe=False))
+        self.assertEqual(ran, [1, 3, 5])
+        done = events[-1]
+        self.assertEqual(done[0], 'done')
+        self.assertEqual(done[1]['pending_urls'], [first, third, kept])
+        self.assertEqual(done[1]['failed_urls'], [first, third, kept])
+        self.assertEqual((done[1]['failed'], done[1]['success'], done[1]['skipped'], done[1]['total']), (3, 0, 0, 5))
+        stored = json.loads(paths.failed_file().read_text(encoding='utf-8'))
+        self.assertEqual([item['url'] for item in stored['entries']], [first, third, kept])
+        self.assertEqual([value['index'] for kind, value in events if kind == 'item_done'], [1, 3, 5],
+                         'no item_done for a withdrawn link')
+        self.assertEqual([item.state for item in runner.items], ['failed', 'removed', 'failed', 'removed', 'failed'])
+        self.assertFalse(runner.withdraw(3, third), 'nothing is withdrawn once the queue is closed')
 
     def test_a_list_that_cannot_be_saved(self):
         for failure in (OSError(13, 'denied'), RuntimeError('broken')):

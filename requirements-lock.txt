@@ -30,7 +30,7 @@ pywin32-ctypes==0.2.3
 scrapling==0.5
 setuptools==84.2.1
 six==1.17.0
-soupsieve==3.0.4
+soupsieve==4.1.4
 tld==0.13.2
 typing_extensions==4.16.0
 w3lib==2.5.0

@@ -1,11 +1,11 @@
-"""Settings page and engine-updater UI of StudioApp (mixin SettingsUI; 1.6.0 WP4).
+"""Settings page and engine-updater UI of StudioApp (mixin SettingsUI; 1.6.0).
 
-(2.0.0 S4, settings.md) One two-column grid in a ScrollArea, at most SETTINGS_MAX wide (the ScrollArea itself fills
+(2.0.0) One two-column grid in a ScrollArea, at most SETTINGS_MAX wide (the ScrollArea itself fills
 the content area, so its scrollbar sits on the right edge like every other page's): a muted group
 label above each group (engine, downloads, subscriptions, network, interface, about), a row label on
 the left and its control on the right.  The engine row carries the version, 恢复内置引擎 (only while
 an updated engine is in use) and 检查更新, which an update in progress swaps for 停止.  Every shown
-text through i18n; the language row and the restart that applies it as in 1.7.0 (I18N.md 6.2, 6.3).
+text through i18n; the language row and the restart that applies it as in 1.7.0.
 
 Never import studio here at module level: studio imports this module.
 """
@@ -22,6 +22,7 @@ from functools import partial
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
+import applog
 import engine
 import i18n
 import messages
@@ -35,15 +36,36 @@ from engine import APP_VERSION, check_cookie_file
 from updater import engine_version
 
 DAY = 86400
-# (WP7) The settings.json 'appearance' values in the order of the 外观 choice (labels: i18n group 'appearance').
+# The settings.json 'appearance' values in the order of the 外观 choice (labels: i18n group 'appearance').
 APPEARANCE = ('light', 'dark', 'system')
 # The groups of the page, top to bottom (show_settings takes one of these ids).
 GROUPS = ('engine', 'downloads', 'subscriptions', 'network', 'interface', 'about')
-# (1.7.0, I18N.md 6.3) The unsaved input a restart keeps: next to settings.json, read once.
+# (1.7.0) The unsaved input a restart keeps: next to settings.json, read once.
 RESTART_STATE = 'restart-state.json'
 RESTART_STATE_VERSION = 1
 RESTART_STATE_MAX_AGE = 120     # s: an older file is deleted and ignored
 RESTART_STATE_KEYS = ('urls', 'collect_urls')
+
+
+def flush_text_left(button):
+    """(2.0.6) A left-anchored button whose text starts on its own left edge, where the row labels start.
+
+    The settings grid begins on the scroll canvas's left edge, so a button there cannot hang its fill out to
+    the left (Tk clips it): instead its text column loses the stock inset, max(corner_radius, border_width + 1,
+    border_spacing), and the fill reaches past the text on the right only.  customtkinter grids the button
+    again after every scaling change and some redraws, hence the wrapped _create_grid of this one instance.
+    A customtkinter without that private method leaves the stock inset (the alignment check of
+    test_page_settings says so); the window still opens.
+    """
+    regrid = getattr(button, '_create_grid', None)
+    if not callable(regrid):
+        return
+
+    def create_grid():
+        regrid()
+        button.grid_columnconfigure(0, minsize=0)
+    button._create_grid = create_grid
+    create_grid()
 
 
 class UpdateRun:
@@ -91,13 +113,13 @@ def updated_engine_active():
 
 
 def restart_state_file() -> Path:
-    """restart-state.json next to settings.json (I18N.md 6.3)."""
+    """restart-state.json next to settings.json."""
     return paths.settings_file().with_name(RESTART_STATE)
 
 
 def shown_engine_version(version=None):
     """The engine version as shown: engine_version()'s '已内置' (updater.BUILTIN, a message) in the
-    running language (MESSAGES.md 6.2)."""
+    running language."""
     return messages.show(engine_version() if version is None else version)
 
 
@@ -110,7 +132,7 @@ class SettingsUI:
     # ================================================================ page
     def build_settings_page(self):
         page = self.page('settings', i18n.t('nav.settings'))
-        # (S4 visual review) The page is not capped: the ScrollArea fills the content area and its scrollbar sits on
+        # The page is not capped: the ScrollArea fills the content area and its scrollbar sits on
         # the right edge as on every other page.  Only the grid inside is capped at SETTINGS_MAX (set_page_cap below).
         self.page_caps['settings'] = None
         page.grid_rowconfigure(1, weight=1)
@@ -172,7 +194,7 @@ class SettingsUI:
              partial(self.switch_control, 'clipboard_switch', self.clipboard_hint, locked=False), None),
             ('interface', title(ui_theme.label(area, i18n.t('settings.appearance.title'), anchor='w')),
              self.appearance_control, None),
-            # (1.7.0, I18N.md 6.2) after 外观; not in self.controls: the choice may change while busy.
+            # (1.7.0) after 外观; not in self.controls: the choice may change while busy.
             ('interface', title(ui_theme.label(area, i18n.t('settings.language.title'), anchor='w')),
              self.language_control, None),
         )
@@ -196,20 +218,28 @@ class SettingsUI:
                 below.grid(row=line, column=0, columnspan=2, sticky='w')
                 line += 1
             if make == self.language_control:
-                # (00-system 2.9) the notice that answers the language row sits right below it
+                # the notice that answers the language row sits right below it
                 self.language_notice = ui_theme.notice_bar(area)
                 self.language_notice.grid(row=line, column=0, columnspan=2, sticky='ew', pady=(ui_theme.INLINE, 0))
                 self.language_notice.hide()
                 line += 1
 
-        # about: the versions, read-only (the program's version is shown only here, M17)
+        # about: the versions, read-only (the program's version is shown only here)
         self.settings_groups['about'].grid(row=line, column=0, columnspan=2, sticky='w', pady=(ui_theme.SECTION, ui_theme.INLINE))
+        line += 1
+        # (2.0.6) the manual of the running language, above the versions (about_rows stays the group's end);
+        # not in self.controls: reading it changes nothing, so it stays usable while busy
+        manual_text = i18n.t('settings.about.manual')
+        self.manual_button = ui_theme.button(area, manual_text, self.open_manual, kind='ghost', anchor='w',
+                                             width=ui_theme.fitted_width(area, manual_text, ghost=True))
+        self.manual_button.grid(row=line, column=0, sticky='w')
+        flush_text_left(self.manual_button)
         line += 1
         versions = component_versions()
         self.about_rows = []
         for name, value in ((i18n.t('settings.component.app'), f'v{APP_VERSION}'),
                             ('FFmpeg / ffprobe', versions['ffmpeg']), ('Deno', versions['deno'])):
-            top = 0 if not self.about_rows else ui_theme.INLINE
+            top = ui_theme.INLINE
             title = ui_theme.label(area, name, anchor='w')
             title.grid(row=line, column=0, sticky='w', pady=(top, 0))
             shown = ui_theme.label(area, value, text_color=ui_theme.MUTED, anchor='e')
@@ -219,7 +249,7 @@ class SettingsUI:
         # the grid is at most SETTINGS_MAX wide: the area's spare column takes the rest of the viewport's width
         ui_theme.set_page_cap(self, area.canvas, {area: ui_theme.SETTINGS_MAX})
         self.refresh_engine_labels()
-        # (1.7.0, I18N.md 6.3 step 8) After every page exists: the input kept by a restart.
+        # (1.7.0) After every page exists: the input kept by a restart.
         if not self.smoke_mode:
             self.after_idle(self.restore_restart_state)
 
@@ -261,7 +291,7 @@ class SettingsUI:
         return widget
 
     def naming_control(self, area):
-        # The menu shows the label of the running language and stores the naming key in self.naming (I18N.md 7).
+        # The menu shows the label of the running language and stores the naming key in self.naming.
         labels = [i18n.label('naming', key) for key in naming.NAMING]
         self.naming_menu = ui_theme.option_menu(area, list(naming.NAMING), labels=labels, variable=self.naming,
                                                 command=self.on_naming, width=self.settings_menu_w)
@@ -315,7 +345,14 @@ class SettingsUI:
         self.cookies_button.set_path(self.cookies.get().strip())
         self.refresh_settings_controls()
 
-    # ================================================================ appearance (WP7)
+    def open_manual(self):
+        """(2.0.6) The manual of the running language in its default program (the package carries both)."""
+        try:
+            os.startfile(paths.manual_path(i18n.language()))
+        except OSError as error:
+            messagebox.showerror(i18n.t('dialog.open_file_failed'), messages.error_text(error), parent=self)
+
+    # ================================================================ appearance
     def appearance_control(self, area):
         """The 浅色 / 深色 / 跟随系统 choice; it shows the mode the window was started in."""
         if ctk.AppearanceModeTracker.appearance_mode_set_by == 'system':
@@ -347,7 +384,7 @@ class SettingsUI:
         if choice in naming.NAMING and self.naming.get() != choice:
             self.naming.set(choice)
 
-    # ================================================================ language (1.7.0, I18N.md 6.2)
+    # ================================================================ language (1.7.0)
     def language_control(self, area):
         """跟随系统 / 简体中文 / English: it shows the stored choice, not the resolved language."""
         self.language_saved = True
@@ -417,7 +454,7 @@ class SettingsUI:
             self.language_notice_look = look
             notice.show(text, actions, tone)
 
-    # ================================================================ restart (1.7.0, I18N.md 6.3)
+    # ================================================================ restart (1.7.0)
     def restart_launcher(self, command, env):
         """Start the new process; tests replace it (an instance attribute).  Under the test runner
         procutil.spawn_detached refuses with OSError."""
@@ -612,7 +649,7 @@ class SettingsUI:
         try:
             updater.restore_bundled()
         except Exception as error:
-            # (1.7.0, request of fix-core) restore_bundled raises (core.update.restore_failed) when the
+            # (1.7.0) restore_bundled raises (core.update.restore_failed) when the
             # updated engine is still in use: the labels and the still enabled button tell the truth.
             messagebox.showwarning(i18n.t('dialog.restore.failed'), messages.error_text(error), parent=self)
             self.refresh_engine_labels()
@@ -667,7 +704,7 @@ class SettingsUI:
             _reveal(self.update_status)
         self.refresh_engine_labels()
 
-    # ================================================================ daily release check (func-10)
+    # ================================================================ daily release check
     def settings_startup(self):
         if not self.smoke_mode:
             self.after(3000, self.daily_engine_check)
@@ -677,7 +714,7 @@ class SettingsUI:
         if self.smoke_mode or not self.check_engine_updates.get():
             return
         # A stamp more than a day in the future (the clock was once set ahead) counts as due;
-        # otherwise the check would stay off until that day (core fix review-state-4).
+        # otherwise the check would stay off until that day.
         if -DAY <= time.time() - float(self.prefs.get('last_engine_check') or 0) < DAY:
             return
         current = engine_version()
@@ -688,8 +725,9 @@ class SettingsUI:
                 latest = updater.check_latest(timeout=15)['tag']
                 events.put(('engine_check', {'latest': latest, 'current': current,
                                              'newer': version_newer(latest, current)}))
-            except Exception:
-                pass        # every failure is silent; the next start tries again
+            except Exception as error:
+                # Silent for the owner (the next start tries again); the log file keeps a line.
+                applog.get('updater').warning('daily engine check failed: %s', error)
         threading.Thread(target=work, daemon=True).start()
 
     def on_engine_check(self, value):

@@ -1,7 +1,7 @@
-"""Chinese / English texts (1.7.0, I18N.md sections 3 and 9). Standard library only.
+"""Chinese / English texts (1.7.0). Standard library only.
 
 It imports the eight catalog modules i18n_<part> and no other module of the app, so every module may
-import it without a cycle.  (2.0.0 S3) Each catalog is hand-written and the only source of its texts:
+import it without a cycle.  (2.0.0) Each catalog is hand-written and the only source of its texts:
 TEXTS {key: ('中文', 'English')}, and optionally GROUPS (menu value -> key) and TAGS (key -> log-line tag)
 for its own keys.  CATALOG, GROUPS and TAGS below are their merge; nothing is generated.
 
@@ -17,7 +17,7 @@ environment YTDLP_DESKTOP_LANG > the stored choice ('zh' / 'en') > detect() ('sy
 Nothing here raises for a missing key, a missing placeholder, an unknown stored value or a
 Windows API failure: the result degrades and a WARNING is logged once.
 
-(1.8.0, MESSAGES.md 6.4) The reverse lookup of 1.7.0 (localize: a Chinese core text back to its
+(1.8.0) The reverse lookup of 1.7.0 (localize: a Chinese core text back to its
 key) is gone.  The core passes messages (messages.py) and the UI shows them with messages.show();
 keyless text stored by older versions is not read (2.0.0).
 """
@@ -59,7 +59,7 @@ _FORMATTER = string.Formatter()
 def _merge(attribute):
     merged = {}
     for module in CATALOG_MODULES:
-        merged.update(getattr(module, attribute, {}))     # a name in two modules: the later wins (C2 finds it)
+        merged.update(getattr(module, attribute, {}))     # a name in two modules: the later wins (test_i18n_catalog's check C2 finds it)
     return merged
 
 
@@ -346,7 +346,7 @@ def _join_sentences(language_, parts) -> str:
 # ------------------------------------------------------------------------------- stored values
 
 def label(group, value) -> str:
-    """The label of a stored value of ``group`` (I18N.md 7); an unknown value is shown as str(value)."""
+    """The label of a stored value of ``group``; an unknown value is shown as str(value)."""
     try:
         key = GROUPS.get(group, {}).get(value)
     except TypeError:

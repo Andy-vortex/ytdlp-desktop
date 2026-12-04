@@ -1,4 +1,4 @@
-"""Download page of StudioApp (mixin DownloadUI; 1.6.0 WP4, 2.0.0 S4 layout).
+"""Download page of StudioApp (mixin DownloadUI; 1.6.0, 2.0.0 layout).
 
 One sheet, no cards: the link box (count chip and '⋯' in its corner), the link note, the clipboard
 notice, the option row and the folder / start row; below them the task area (notice, a two-line task
@@ -40,7 +40,7 @@ HISTORY_KINDS = ('item', 'title', 'media', 'file', 'queued', 'item_done', 'done'
 ROW_PITCH = 56                  # logical px per task row (52 + 2 x 2)
 ROW_CHUNK = 10                  # at most this many rows built per step of the build queue
 ROW_FIRST = 4                   # rows built at once by populate_queue / append_rows (the top of the list)
-# (polish, ui-performance-1) A step also ends once it has spent ROW_SLICE s, the layout of its
+# A step also ends once it has spent ROW_SLICE s, the layout of its
 # rows included: a step must not freeze the window.
 ROW_SLICE = 0.1
 ROW_STEP_MS = 5                 # pause between two build steps (clicks and scrolls get through)
@@ -63,10 +63,11 @@ STATE_LOOK = {
     'blocked': (ui_theme.ICON_CLOCK, 'warn'),
     'skipped': (ui_theme.ICON_SKIP, 'idle'),
     'unfinished': (ui_theme.ICON_ERROR, 'warn'),
+    'removed': (ui_theme.ICON_PENDING, 'idle'),     # taken out of the running job before it started
 }
 RETRYABLE = ('failed', 'stopped', 'unstarted', 'blocked', 'unfinished')
 REASON_STATES = ('failed', 'blocked', 'unfinished')      # rows whose menu offers 查看原因
-# (polish, ui-daily-flow-2) A network failure of a job that went through a proxy.  (1.8.0, D-F46) A
+# A network failure of a job that went through a proxy.  (1.8.0) A
 # message: the history stores it with its key; its value is the 1.7.0 text.
 PROXY_REASON = messages.msg('download.reason.proxy')
 # The keys of the reason a row shows (download.reason.* or a chip) and of the task title while another
@@ -115,7 +116,7 @@ def decode_link_file(path):
 
 
 def link_title(url):
-    """A link as a row title (final-fix-ui, final-e2e-ui-3): percent-encoded text is decoded for
+    """A link as a row title: percent-encoded text is decoded for
     display only (a collected link with a Chinese name stays readable), control characters
     become spaces, then urls.display shortens it.  The stored link never changes."""
     text = str(url or '')
@@ -128,7 +129,7 @@ def link_title(url):
 def history_value(kind, value, proxied):
     """The event value the history stores: as sent, except that a network failure of a job that
     runs through a proxy keeps the proxy wording the task row shows (on_item_done), so the
-    history note says the same (final-fix-ui, polish-function-5).  A copy; the window still
+    history note says the same.  A copy; the window still
     gets the engine's own value."""
     if (proxied and kind == 'item_done' and isinstance(value, dict)
             and value.get('reason') == engine.NETWORK_REASON):
@@ -137,7 +138,7 @@ def history_value(kind, value, proxied):
 
 
 def synthetic_done():
-    """The terminal event the UI makes up for a download worker that ended without one (WP4.md section C)."""
+    """The terminal event the UI makes up for a download worker that ended without one."""
     return {'success': 0, 'failed': 0, 'files': [], 'cancelled': True, 'failed_urls': [], 'pending_urls': []}
 
 
@@ -227,7 +228,7 @@ class DownloadUI:
                                                   width=ui_theme.fitted_width(actions, text))
         self.open_output_button.grid(row=0, column=1, sticky='w', padx=(ui_theme.INLINE, 0))
         # The start button fits the wider of its two labels plus its icon: it never changes width
-        # when a job starts (I18N.md 10.1).  refresh_start sets its label, state and kind.
+        # when a job starts.  refresh_start sets its label, state and kind.
         icon = ui_theme.icon(ui_theme.ICON_DOWNLOAD, 'white')
         extra = START_ICON + IMAGE_SPACING if icon is not None else 0
         width = max(ui_theme.fitted_width(actions, i18n.t(key)) for key in ('download.start', 'download.start.queue'))
@@ -301,7 +302,7 @@ class DownloadUI:
         preset = formats.by_id(self.mode.get())
         video = preset.kind == 'video'
         state = 'normal' if video and not self.busy else 'disabled'
-        # (final fix round 1, polish-function-1) set_busy calls this on every busy switch: a widget is
+        # set_busy calls this on every busy switch: a widget is
         # gridded, hidden or reconfigured only when that changes anything.  A CTk option menu redraws
         # itself on every configure() and flushes the pending layout of the whole window
         # (update_idletasks), which made one click on 开始下载 stall the window.
@@ -378,7 +379,7 @@ class DownloadUI:
             applog.get('ui').exception('links_changed failed')
 
     def show_paste_action(self):
-        """(final polish) 粘贴 under the empty state only while the link box holds no link: with links in it the
+        """粘贴 under the empty state only while the link box holds no link: with links in it the
         next step is 开始下载, and the empty state keeps only its icon and sentence."""
         button = getattr(getattr(self, 'empty', None), 'action_button', None)
         if button is None:          # the box is built before the task area
@@ -528,7 +529,7 @@ class DownloadUI:
         else:
             self.output_button.set_path(self.output.get(), ui_theme.ICON_FOLDER)
 
-    # ================================================================ clipboard notice (ux-3, safe form)
+    # ================================================================ clipboard notice (safe form)
     def check_clipboard(self):
         """Offer links found in the clipboard; never fills the box, never starts anything, never logs the text."""
         self.clip_after = None
@@ -581,12 +582,12 @@ class DownloadUI:
         self._remember_clip()
         self.hide_clipboard()
 
-    # ================================================================ keys and feedback (ux-9, ux-10)
+    # ================================================================ keys and feedback
     def bind_download_keys(self):
         self.bind('<Return>', lambda event: self._key(self.start, outside_text=True), add='+')
         for sequence in ('<Control-v>', '<Control-V>'):
             self.bind(sequence, lambda event: self._key(self.paste, outside_text=True), add='+')
-        # Both cases (final-fix-ui, final-acceptance-ui-1): with Caps Lock on Tk sends the
+        # Both cases: with Caps Lock on Tk sends the
         # uppercase keysym, as for Ctrl+V above.
         for sequence in ('<Control-l>', '<Control-L>'):
             self.bind(sequence, lambda event: self._key(self.urls.focus_set), add='+')
@@ -700,7 +701,7 @@ class DownloadUI:
         if kind != 'bot' and self.bot_retry is not None and self.bot_retry.get('deadline') is not None:
             self.render_bot_notice()
         if kind != 'library' and self.notice_kind is None and getattr(self, 'library_waiting', False):
-            self.show_library_notice()      # (1.7.0 U1) the library is still locked
+            self.show_library_notice()      # (1.7.0) the library is still locked
 
     # Hints other pages put on this page; their texts are the download page's (catalog i18n_download).
     def hint_history_loaded(self):
@@ -723,7 +724,7 @@ class DownloadUI:
         self._undo_mark()
         self.links_changed()
 
-    # ================================================================ rows (arch-14 reduced)
+    # ================================================================ rows
     def populate_queue(self, urls, options=None, overrides=None):
         """Replace the task list by one waiting row per link.  Built rows are kept for reuse, not destroyed."""
         self.row_generation += 1
@@ -767,7 +768,7 @@ class DownloadUI:
 
     def _unfinished_model(self, entry):
         """The row model of a stored unfinished entry (state 'unfinished', below the job's rows)."""
-        # (1.7.0, I18N.md 9.3) The reason word and the format in the running language; the entry
+        # (1.7.0) The reason word and the format in the running language; the entry
         # keeps its stored values (format key, mode: a preset id).
         reason = i18n.t(REASON_KEYS.get(entry.get('reason'), 'download.reason.failed'))
         try:
@@ -789,8 +790,7 @@ class DownloadUI:
         self.populate_queue([])
         self.show_unfinished_tail()
 
-    # (polish, ui-daily-flow-1; a deviation from WP4 section E, which shows the unfinished rows at
-    # start-up only.)  The task list and 重试未完成 (N) always describe the same links: every stored
+    # The task list and 重试未完成 (N) always describe the same links, not only at start-up: every stored
     # unfinished entry that no row of the job stands for is shown as an 'unfinished' row below the
     # job's rows ("the tail").  The job's rows stay a prefix of row_model, so the engine's item
     # numbers keep addressing them (row index = item index - 1).
@@ -877,7 +877,7 @@ class DownloadUI:
             return
         if scheduled:
             self.row_after = None
-            # (final fix round 1, polish-function-1) A step whose timer comes much later than asked
+            # A step whose timer comes much later than asked
             # found the window busy (the click that started a 300-link job: launch and set_busy).
             # Run as the next timer, it would add its whole slice to that stall before the window
             # could repaint or take a click; it waits one more short step instead (once in a row).
@@ -900,7 +900,7 @@ class DownloadUI:
                     continue
                 # The layout of the new row now, inside this step: left to the idle loop it piles up
                 # behind the next steps and the scrollbar's own update_idletasks pays for all of it
-                # at once (stalls of 0.5 to 5 s measured at 200 %, ui-performance-1).
+                # at once (stalls of 0.5 to 5 s measured at 200 %).
                 try:
                     self.update_idletasks()
                 except tk.TclError:
@@ -1075,7 +1075,7 @@ class DownloadUI:
         self.actions_inline = inline
         row = 0 if inline else 1
         self.current_title.grid_configure(columnspan=1 if inline else 4)
-        # (final polish) the metrics line keeps the height of a button line even without buttons (the YouTube
+        # The metrics line keeps the height of a button line even without buttons (the YouTube
         # check ending), its sentence centred in it as beside the buttons; grid minsize is in device pixels
         line = round(ui_theme.CONTROL_H * (ui_theme._scaling(self.task_header) or 1.0))
         self.task_header.grid_rowconfigure(1, minsize=0 if inline else line)
@@ -1154,7 +1154,9 @@ class DownloadUI:
         else:
             items.append(item(i18n.t('download.menu.retry'), lambda: self.retry_row(index),
                               enabled=state in RETRYABLE and not other_busy))
-        items.append(item(i18n.t('download.menu.remove'), lambda: self.remove_row(index), enabled=not self.busy,
+        # While a download runs, a row that has not started can be taken out of the job (Runner.withdraw).
+        removable = not self.busy or (self.operation == 'download' and state == 'waiting')
+        items.append(item(i18n.t('download.menu.remove'), lambda: self.remove_row(index), enabled=removable,
                           danger=True))
         return items
 
@@ -1169,7 +1171,7 @@ class DownloadUI:
         """The whole reason of an unfinished row (the row itself may show it cut) and the engine's error."""
         model = self.row_model[index]
         reason = str(model.get('detail') or '')
-        # (final fix round 3, SWEEP-1) The error of a link that could not start is a core message (a cookies,
+        # The error of a link that could not start is a core message (a cookies,
         # proxy, source-address or link-length check of build_command; also stored in failed-downloads.json):
         # shown in the running language.  A raw yt-dlp line is plain or Raw and stays as it is.
         error = messages.show(model.get('error') or '')
@@ -1214,7 +1216,7 @@ class DownloadUI:
         options = dataclasses.replace(options, skip_downloaded=False, force_download=True, proxy=self.proxy.get().strip(),
                                       cookies=self.cookies.get().strip())
         url = model['url']
-        # A manual retry of a blocked link replaces the automatic one (WP4.md section E), queued or not.
+        # A manual retry of a blocked link replaces the automatic one, queued or not.
         blocked = model['state'] == 'blocked' or (model.get('entry') or {}).get('reason') == 'blocked'
         if self.busy and self.operation == 'download' and self.runner is not None:
             requests = self.runner.enqueue_retry([url], options)
@@ -1236,22 +1238,23 @@ class DownloadUI:
         self.launch([url], options)
 
     def remove_row(self, index):
-        """从列表移除 (idle only): the row and the matching unfinished entry."""
-        if self.busy or not 0 <= index < len(self.row_model):
+        """从列表移除: the row and the matching unfinished entry.  While a download runs, only a row that has
+        not started, and the row stays (marked 已移出) so that the rows keep the queue's item numbers."""
+        if not 0 <= index < len(self.row_model):
             return
         model = self.row_model[index]
-        signature = self._row_signature(model)
-        if signature is not None and any((e.get('key'), e.get('format')) == signature for e in self.unfinished):
-            try:
-                with unfinished_list.LOCK:
-                    entries = unfinished_list.remove(engine.load_unfinished(), {signature})
-                    engine.save_unfinished(entries)
-            except OSError as error:
-                # (final fix round 3, SWEEP-2) unfinished.save's own OSErrors carry core messages.
-                messagebox.showwarning(i18n.t('dialog.remove_failed'), messages.error_text(error), parent=self)
-                return
-            self.unfinished = entries
-            self.refresh_failed_button()
+        withdrawing = self.busy and self.operation == 'download' and model['state'] == 'waiting'
+        if self.busy and not withdrawing:
+            return
+        if withdrawing:
+            # The row's own link: never another one, should row and item number ever disagree.
+            if self.runner is None or not self.runner.withdraw(index + 1, model['url']):
+                return          # it has just started: the row already shows it running
+            self.update_row(index, state='removed', detail='')
+            self._forget_unfinished(model)
+            return
+        if not self._forget_unfinished(model):
+            return
         models = [m for m in self.row_model if m is not model]
         offset = self._list_offset()
         self.populate_queue([])
@@ -1262,6 +1265,22 @@ class DownloadUI:
         self.refresh_task_view()
         # The owner keeps their place: the rebuilt list returns to where it was scrolled.
         self._restore_offset(self.row_generation, offset)
+
+    def _forget_unfinished(self, model):
+        """Remove the unfinished entry with the row's signature (remove_row); False when it could not be saved."""
+        signature = self._row_signature(model)
+        if signature is not None and any((e.get('key'), e.get('format')) == signature for e in self.unfinished):
+            try:
+                with unfinished_list.LOCK:
+                    entries = unfinished_list.remove(engine.load_unfinished(), {signature})
+                    engine.save_unfinished(entries)
+            except OSError as error:
+                # unfinished.save's own OSErrors carry core messages.
+                messagebox.showwarning(i18n.t('dialog.remove_failed'), messages.error_text(error), parent=self)
+                return False
+            self.unfinished = entries
+            self.refresh_failed_button()
+        return True
 
     def _list_offset(self):
         """How far (in canvas pixels) the task list is scrolled down."""
@@ -1331,7 +1350,7 @@ class DownloadUI:
         try:
             build_command(result.urls[0], options)
         except LinkTooLong:
-            # (final-merge) an over-long link is failed alone by the Runner; launch decides whether
+            # An over-long link is failed alone by the Runner; launch decides whether
             # anything can start, and 加入队列 hands it on like any other link.
             pass
         return result.urls, options, dict(result.origin)
@@ -1373,11 +1392,11 @@ class DownloadUI:
             if not urls:
                 raise ValueError(messages.msg('core.links.none'))
             folders = {}
-            # (final-fix-ui, polish-function-1) Each option set is checked once (with the first link
+            # Each option set is checked once (with the first link
             # that uses it, and again for each distinct referer, the only per-link part that
             # build_command checks): 300 calls cost 0.17 s of file-system probes on the UI thread.
             # The command line of every link is built by the Runner as before.
-            # (final-merge, core request 2) An over-long link does not refuse the job: the Runner
+            # An over-long link does not refuse the job: the Runner
             # fails it alone, and its option set is checked again with the next link.  Only when
             # every link is over-long does nothing start.
             checked = set()
@@ -1409,7 +1428,7 @@ class DownloadUI:
             if overrides:
                 data['overrides'] = {url: own.to_dict() for url, own in overrides.items()}
             library = self.library
-            # (1.7.0 U1) A library locked by another program: the download starts at once and its
+            # (1.7.0) A library locked by another program: the download starts at once and its
             # record (a PendingJob until then) is written as soon as the lock is gone.  (2.0.0) No
             # title yet: the history names the job after its links until the first media title.
             job_id = self.history_create(lambda: library.create_job('download', '', data))
@@ -1420,7 +1439,9 @@ class DownloadUI:
         try:
             self.job_ran = True
             self.job_options = (options, overrides)
-            self.populate_queue(urls, options, overrides)
+            # (2.0.6) One row per queue item: a link the queue merges as a duplicate gets no row of its own
+            # (the Runner still gets every link, logs the merge, and the job record keeps them all).
+            self.populate_queue(engine.queue_links(urls, options, overrides)[0], options, overrides)
             self.show_unfinished_tail()             # the leftovers of earlier jobs stay in view
             self.operation = 'download'
             self.set_busy(True)
@@ -1472,7 +1493,7 @@ class DownloadUI:
             return
         library = self.library
         try:
-            # (1.7.0 U1) Behind the job's waiting writes when the library is locked.
+            # (1.7.0) Behind the job's waiting writes when the library is locked.
             self.history_write(lambda: library.download_event(require_job(job_id), 'done', synthetic_done()))
         except Exception:
             applog.get('ui').exception('history job %s could not be closed', job_id)
@@ -1483,7 +1504,7 @@ class DownloadUI:
         Events of an older job (token changed) are dropped.  The history is written first, for
         the kinds it records; a failing history never keeps an event from the window.
         ``proxied``: the job runs through a proxy; the history then stores the proxy wording the
-        task row shows for a network failure (final-fix-ui, polish-function-5).
+        task row shows for a network failure.
         """
         self.run_token += 1
         token = self.run_token
@@ -1497,7 +1518,7 @@ class DownloadUI:
             try:
                 if job_id and kind in HISTORY_KINDS:
                     stored = history_value(kind, value, proxied)
-                    # (1.7.0 U1) Written now on this worker thread (long busy timeout), or behind
+                    # (1.7.0) Written now on this worker thread (long busy timeout), or behind
                     # the job's waiting writes (its record waits for a locked library): the event
                     # reaches the window at once either way, and the history gets it in order.
                     if not writer.run(lambda: library.download_event(require_job(job_id), kind, stored)) and not deferred:
@@ -1560,7 +1581,7 @@ class DownloadUI:
             different = base is None or own != base.to_dict()
             library, links = self.library, list(accepted)
             overrides = {url: own for url in accepted} if different else None
-            # (1.7.0 U1) A locked library: written later by the HistoryWriter, in click order.  (A
+            # (1.7.0) A locked library: written later by the HistoryWriter, in click order.  (A
             # caller without the window's writer, such as a test's stand-in window, writes at once.)
             write = getattr(self, 'history_write', None)
             task = lambda: library.extend_job(require_job(job), links, overrides, retries=retries) \
@@ -1574,7 +1595,7 @@ class DownloadUI:
 
     def totals_changed(self):
         """Links joined the running job: the task header, the window title and the sidebar count
-        them at once, not only when the next item starts (final-fix-ui, final-e2e-ui-2)."""
+        them at once, not only when the next item starts."""
         if not (self.busy and self.operation == 'download') or self.active_index is None:
             return
         index = self.active_index + 1
@@ -1584,13 +1605,13 @@ class DownloadUI:
         self.set_window_title(f'{index}/{total}')
         self.refresh_shell()
 
-    # ================================================================ unfinished list (ux-7)
+    # ================================================================ unfinished list
     def refresh_start(self):
         """The start button: 加入队列 during a download, else 开始下载; usable with a link in the box while links can
-        be added; and the one solid button of the page moves with the stage (00-system 2.6): an empty box, idle,
+        be added; and the one solid button of the page moves with the stage: an empty box, idle,
         with unfinished links -> 重试未完成 (N) is solid and the start button soft.  Called from refresh_shell (so
         at the end of every set_busy), links_changed and refresh_failed_button (when the unfinished count changes)."""
-        # (I18N.md 8.7) compared with the texts of the running language, not with Chinese literals
+        # compared with the texts of the running language, not with Chinese literals
         text = i18n.t('download.start.queue') if self.busy and self.operation == 'download' else i18n.t('download.start')
         state = 'normal' if self.link_total and self.links_usable() else 'disabled'
         changes = {}
@@ -1607,8 +1628,9 @@ class DownloadUI:
     def refresh_failed_button(self):
         """The task header's buttons: 停止 only while busy (any activity); 重试未完成 (N) and the task '⋯' only while
         there are unfinished links, 重试 usable when idle.  Then the task area's parts (refresh_task_view)."""
-        # (2.0.0 S4 A2, moved here from set_busy) every other caller of this method runs while idle (remove_row,
-        # clear_unfinished, start-up), where the stop button is hidden.
+        # (2.0.0, moved here from set_busy) the other callers (remove_row, clear_unfinished, start-up) run
+        # while idle, where the stop button is hidden, or (remove_row of a row withdrawn from a running download)
+        # while busy, where it stays shown and usable.
         ui_theme.show(self.stop_button, self.busy)
         state = 'normal' if self.busy else 'disabled'
         if str(self.stop_button.cget('state')) != state:
@@ -1617,7 +1639,7 @@ class DownloadUI:
         if count:
             text = i18n.t('download.retry_unfinished_n', count=count)
             if self.retry_button.cget('text') != text:
-                # the width follows the text, or a redraw could cut the label (00-system 2.3)
+                # the width follows the text, or a redraw could cut the label
                 self.retry_button.configure(text=text, width=ui_theme.fitted_width(self.retry_button.master, text))
         state = 'normal' if count and not self.busy else 'disabled'
         if str(self.retry_button.cget('state')) != state:
@@ -1631,7 +1653,7 @@ class DownloadUI:
 
     def task_menu_items(self):
         """The task header's '⋯': 清除未完成 (red, with its confirmation), kept behind '⋯' so it is not clicked by
-        mistake.  (final polish) No 重试未完成 (N) here: the button beside it is shown exactly when this menu is,
+        mistake.  No 重试未完成 (N) here: the button beside it is shown exactly when this menu is,
         never turns into another action, and the header has no right-click menu, so the copy only repeated it."""
         usable = bool(self.unfinished) and not self.busy
         return [ui_theme.MenuItem(i18n.t('download.clear_unfinished'), self.clear_unfinished, enabled=usable,
@@ -1682,14 +1704,14 @@ class DownloadUI:
         try:
             engine.save_unfinished([])
         except OSError as error:
-            # (final fix round 3, SWEEP-2) unfinished.save's own OSErrors carry core messages.
+            # unfinished.save's own OSErrors carry core messages.
             messagebox.showwarning(i18n.t('dialog.clear_failed'), messages.error_text(error), parent=self)
             return
         self.unfinished = []
         if self.row_model and all(row['state'] == 'unfinished' for row in self.row_model):
             self.populate_queue([])
         else:
-            # (final-fix-ui, polish-function-2) The last job's rows that did not finish are no longer
+            # The last job's rows that did not finish are no longer
             # counted as unfinished: 重试未完成 has nothing left to retry.  They keep their reason
             # (查看原因) and 重试 in their menu.
             for index, model in enumerate(self.row_model):
@@ -1707,7 +1729,7 @@ class DownloadUI:
         self.refresh_failed_button()
         self.cancel_bot_retry()
 
-    # ================================================================ bot-check retry (SPEC 3.11)
+    # ================================================================ bot-check retry
     def arm_bot_retry(self, round_number):
         self.bot_retry = {'round': round_number,
                           'deadline': time.monotonic() + BOT_RETRY_DELAYS[round_number - 1]}
@@ -1730,7 +1752,7 @@ class DownloadUI:
 
     def render_bot_notice(self):
         state = self.bot_retry
-        # (polish, ui-daily-flow-3) The undo of a job that is still running keeps its place; once the
+        # The undo of a job that is still running keeps its place; once the
         # job has ended the countdown and its buttons replace it.
         if state is None or state.get('deadline') is None or (self.notice_kind == 'undo' and self.busy):
             return
@@ -1846,7 +1868,8 @@ class DownloadUI:
         self.active_index = index - 1
         if self.active_index >= self._tail_start():
             self.append_rows([value.get('url', '')])
-        self.update_row(self.active_index, state='active', detail=i18n.t('download.detail.fetching'))
+        self.update_row(self.active_index, state='active', detail=i18n.t('download.detail.fetching'),
+                        multi=bool(value.get('multi')))
         self.current_title.configure(text=self._active_title(index, total))
         self.metrics.configure(text_color=ui_theme.MUTED)
         self.live_metrics(i18n.t('download.metrics.connecting'))
@@ -1859,7 +1882,7 @@ class DownloadUI:
 
     def _active_title(self, index, total):
         """The task title while item ``index`` of ``total`` runs.  An item whose row has no widgets
-        (beyond the row cap, ui-performance-1) is named in the title, so that it stays in view."""
+        (beyond the row cap) is named in the title, so that it stays in view."""
         text = (i18n.t('download.title.downloading_n', index=index, total=total) if total != 1
                 else i18n.t('shell.status.downloading'))
         row = index - 1
@@ -1949,7 +1972,7 @@ class DownloadUI:
             base = self.job_options[0] if self.job_options else None
             entries = value.get('items')
             if isinstance(entries, list) and len(entries) == len(urls):
-                # (1.7.0, request of fix-core) The additive 'items' carry each moved item's own
+                # (1.7.0) The additive 'items' carry each moved item's own
                 # options, so a link queued in two formats gets a row per format.  Consecutive
                 # entries with the same options are appended together.
                 runs = []
@@ -2015,8 +2038,8 @@ class DownloadUI:
             # (1.8.0) The engine's reason is a message: compared as it is (its value is the 1.7.0 text),
             # shown in the running language; the raw engine error (the row's 'error') stays raw.
             reason = messages.show(canonical) if canonical else i18n.t('download.detail.see_log')
-            # (polish, ui-daily-flow-2) A transport failure is never an outdated engine; through a
-            # proxy it names the proxy (a deviation from WP2/WP4, which add the prefix on every stale flag).
+            # A transport failure is never an outdated engine; through a proxy it names the
+            # proxy (instead of adding the prefix on every stale flag).
             network = canonical == engine.NETWORK_REASON
             if network and self._row_proxy(model):
                 reason = i18n.t('download.reason.proxy')
@@ -2024,6 +2047,10 @@ class DownloadUI:
                 # The way out comes first: the end of a long reason is what the row cuts.
                 reason = (i18n.t('download.detail.stale_update', reason=reason) if canonical == engine.STALE_REASON
                           else i18n.t('download.detail.stale_maybe', reason=reason))
+            if model.get('multi') and value.get('files'):
+                # A playlist, search or channel link that saved files before it failed: how many comes first
+                # (the row cuts the end of a long detail); the state stays failed.
+                reason = i18n.t('download.detail.failed_files', files=value['files'], reason=reason)
             self.update_row(index, state='failed', detail=reason, error=value.get('error') or '', **fields)
 
     def _row_proxy(self, model):
@@ -2053,7 +2080,7 @@ class DownloadUI:
         unfinished = max(len(value['pending_urls']) if 'pending_urls' in value else 0, value['failed'])
         skipped = value.get('skipped') or 0
         color = ui_theme.MUTED
-        # (polish, ui-daily-flow-1) The leftovers of earlier jobs come back below this job's rows.
+        # The leftovers of earlier jobs come back below this job's rows.
         self.show_unfinished_tail()
         # The title: the first that holds of stopped, engine error, YouTube check, unfinished, all downloaded
         # before, done.  No summary line: the success count is in the title, the unfinished count on
@@ -2073,7 +2100,7 @@ class DownloadUI:
             title = i18n.t('download.title.finished_n', success=success)
             metrics = i18n.t('download.metrics.finished_unfinished')
         elif skipped and not success:
-            # (polish, ui-daily-flow-4; WP4 has no text for a job that only skipped links)
+            # A job that only skipped links has a title of its own.
             title, metrics = i18n.t('download.title.all_skipped', skipped=skipped), ''
         else:
             title, metrics = i18n.t('download.title.done', success=success), ''
@@ -2082,14 +2109,14 @@ class DownloadUI:
         if not cancelled and not value['failed'] and not unfinished:
             self.progress.set(1)
         elif not cancelled and unfinished:
-            # (polish, ui-daily-flow-7) Not the 100 % of the last item: the share that succeeded.
+            # Not the 100 % of the last item: the share that succeeded.
             self.progress.set(success / (success + unfinished))
         self.current_title.configure(text=title)
         self.metrics.configure(text=metrics, text_color=color)
         self.place_task_actions()
         self.append_log(title)
         if value.get('failed_path') and (value.get('unfinished') or unfinished):
-            # (polish, ui-wording-consistency-8; WP4.md:77 says 失败清单) the list is 未完成 everywhere else.
+            # The list is called 未完成 here as everywhere else (not 失败清单).
             self.append_log(i18n.t('log.unfinished_list', path=value['failed_path']))
         try:
             self.notify_result(success, 0 if cancelled else unfinished)

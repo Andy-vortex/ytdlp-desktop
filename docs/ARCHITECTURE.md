@@ -1,8 +1,8 @@
 # 架构
 
-YT-DLP 下载器 2.0.5：Windows 上的 yt-dlp 图形界面（CustomTkinter），界面有中文和英文。本文讲每样东西在哪个文件、怎么连起来。
-怎么跑程序和测试、怎么改文字见 `AGENTS.md`；数据格式的细节见 `docs\DATA.md`；用户能看到的规则见 `使用说明.txt`。
-代码注释里形如 `MESSAGES.md 6`、`I18N.md`、`GLOSSARY.md`、`WP3` 的引用指 1.x 的设计文档，它们在标签 `v1.8.1` 里，不在主干。
+YT-DLP 下载器 2.0.6：Windows 上的 yt-dlp 图形界面（CustomTkinter），界面有中文和英文。本文讲每样东西在哪个文件、怎么连起来。
+怎么跑程序和测试、怎么改文字见 `AGENTS.md`；数据格式的细节见 `docs\DATA.md`；用户能看到的规则见 `使用说明.txt`（英文 `Manual.txt`）。
+`src\` 和根目录脚本的注释里只留版本号（如 `(1.7.0)`，每个都有 git 标签）。`verification\` 的注释里还有形如 `MESSAGES.md 6`、`I18N.md`、`GLOSSARY.md`、`WP3` 的引用，它们指 1.x 的设计文档，在标签 `v1.8.1` 里，不在主干。
 
 ## 1. 进程与线程
 
@@ -25,13 +25,13 @@ YT-DLP 下载器 2.0.5：Windows 上的 yt-dlp 图形界面（CustomTkinter）�
 | 分派 | `studio.HANDLED_KINDS` + `on_<kind>` | 按名字动态分派，搜不到调用者的 `on_*` 也是活的。`collect_*` 交给 `handle_collection`。**新事件要同时加进 `HANDLED_KINDS` 和写 `on_<kind>`** |
 | 忙碌 | `studio.StudioApp.set_busy` | 三组控件（`controls`、`input_controls`、`update_buttons`）按忙闲切换，其余由各页钩子计算 |
 | 停止 | `Runner.cancel` / `CollectionRunner.cancel` | 结束作业对象 = 结束整棵进程树，`taskkill /T /F` 兜底。关窗时先停止，8 秒后强制关闭 |
-| 子进程环境 | `procutil.process_environment` | 每次运行私有 TEMP（`<状态目录>\tmp\run-<pid>-<随机>`、`collect\run-*`），结束删除；`PATH` 以内置 `vendor\bin` 开头 |
+| 子进程环境 | `procutil.process_environment` | 每次运行私有 TEMP（`<状态目录>\tmp\run-<pid>-<随机>`、`collect\run-*`），结束删除；`PATH` 以内置 `vendor\bin` 开头。下载引擎的环境再经 `engine.engine_environment`：填了代理时去掉继承来的所有 `*_PROXY`（包括 `NO_PROXY`），设 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`；没填时不动；`os.environ` 不改 |
 | 采集通讯 | 临时 `request.json` + `request.events`（JSONL） | 打包后 stdio 是 None，所以用文件；子进程直接写资料库，界面读事件行 |
 | 单实例 | `procutil.single_instance` | 互斥量 `Local\YtDlpDesktop.Instance`；第二次启动只把已有窗口调到前面 |
 
 ## 2. 模块地图
 
-`src\` 平铺。依赖方向：界面 → 核心 → 基础。核心模块（`engine`、`unfinished`、`library`、`collector`、`updater`、`urls`、`formats`、`naming`）不用任何 `i18n` 属性，唯一例外是 `library` 写文件时的 `i18n.t('filetext.*')`；它们用 `messages.msg` 造消息（`test_source_rules` 的 S2 钉住）。
+`src\` 平铺。依赖方向：界面 → 核心 → 基础。核心模块（`engine`、`unfinished`、`library`、`collector`、`updater`、`urls`、`formats`、`naming`）不用任何 `i18n` 属性，唯一例外是 `library` 写文件时的 `i18n.t('filetext.*')`；它们用 `messages.msg` 造消息（`test_source_rules` 的 S2 钉住）。`engine` 不在模块顶层导入 `library`，只在用到的函数里导入（查下载记录、写归档），所以只导入 `engine` 时不加载 `library`；`library` 也不导入 `engine`。
 
 | 模块 | 职责 | 主要入口 |
 |---|---|---|
@@ -69,7 +69,11 @@ YT-DLP 下载器 2.0.5：Windows 上的 yt-dlp 图形界面（CustomTkinter）�
 
 区域动作的写法统一：右键菜单和"⋯"按钮用同一个 `<区域>_menu_items()` 生成，按钮叫 `<区域>_menu`（`link`、`row`、`task`、`collect`、`history`、`subscription`、`archive`、`log`）。订阅的新增条目表没有"⋯"：它的右键菜单 `pending_menu_items` 是旁边两个按钮的镜像。
 
-**engine.py 内部**（按文件顺序）：常量（`APP_VERSION`、429 冷却、`PACE_SECONDS`、`BOT_CHECK_PATTERN`）→ `explain_error` → `Options` → cookies 检查 → `build_command`、`probe_args` → `parse_line` → `QueueItem` → `_EngineOutput`（只认带本次随机标记的输出行）→ `_SafeArchive` → 已有文件与封面的辅助函数 → `Runner`（`cancel`、`_wait`、`_intercept`、`_run_once`、`enqueue`、`_cooled`、`download`）→ `diagnostics`。
+**引擎更新核对什么**（`updater.EngineUpdater.run`）：从 GitHub 发布信息（`api.github.com` 的 `releases/latest`）取 `yt-dlp.exe` 的下载地址、文件大小和 `digest`（SHA-256）；地址必须在 `github.com/yt-dlp/yt-dlp/releases/download/` 下，下载后 SHA-256 和字节数都要与发布信息一致，再用 `--version` 和本程序用到的全部选项试运行，通过才替换。这能防下载损坏、不完整，以及下到的文件和发布信息描述的不是同一个；防不了上游发布本身被替换，因为哈希和文件都由 GitHub 给出。上游随发布附带的 `SHA2-256SUMS.sig`（GPG 签名）程序里没有核对；yt-dlp 自己的 `-U` 也不核对它。
+
+**engine.py 内部**（按文件顺序）：常量（`APP_VERSION`、429 冷却、`PACE_SECONDS`、`BOT_CHECK_PATTERN`）→ `explain_error` → `Options` → cookies 检查 → `build_command`、`probe_args`、`engine_environment` → `parse_line` → `QueueItem`、`queue_links` → `_EngineOutput`（只认带本次随机标记的输出行）→ `_SafeArchive` → 已有文件与封面的辅助函数 → `Runner`（`_reset_item`（每项属性的初值，包括这一项的代理 `_proxy`）、`cancel`、`_wait`、`_intercept`（日志行交 `_log_line`，媒体行交 `_media_line`）、`_run_once`、`enqueue`、`withdraw`、`_next`、清理辅助、`_cooled`、`_skip_present`、`_present_done`、`_command_for`、`_deliver_existing`、`_item_done`、`download`，然后是 `download` 的各步：`_open_queue`、`_settled_before_run`、`_paced`、`_destination`、`_prepare`、`_run_item`、`_clean_item`、`_settle`、`_close_queue`）→ `diagnostics`。
+
+`Runner.download` 是一个骨架：`_open_queue` 建队列 → 循环 `_next` 取下一项 → `_settled_before_run`（暂缓、已下载过，不启动引擎就结束）→ 发 `item` → `_paced`（稳健模式的间隔）→ `_prepare`（保存位置、工作文件夹、命令行；内部用 `_destination`；设 `_proxy`）→ `_run_item`（主运行，以及 `-k` 重跑、去字幕重跑，都经 `_cooled`）→ `_clean_item`（删掉不属于用户的中间文件）→ `_settle`（最终状态和 `item_done`）；`finally` 里 `_close_queue`。各步方法和 `_run_once`、`_cooled` 一样属于高风险区。
 
 ## 3. 一次下载：从点击到完成
 
@@ -77,15 +81,16 @@ YT-DLP 下载器 2.0.5：Windows 上的 yt-dlp 图形界面（CustomTkinter）�
 2. **开始前检查**：每组选项用一条链接试 `build_command`（过长的链接换下一条；全部过长才弹"检查输入"）；建好保存目录。
 3. **记录与界面**：`library.create_job` 经 `HistoryWriter` 写任务记录（库被锁时先排队，下载照常开始）；`populate_queue` 建任务行；`set_busy(True)`。
 4. **启动**：`download_emit` 把 `run_token` 加一并做出 emit 闭包；`Runner(emit, library).download` 在下载线程上运行。
-5. **每条链接**（`Runner.download`）：
-   - YouTube 被机器人验证拦住过 → 本条暂缓（`skipped='bot_check'`）；
-   - 开了"跳过已下载过的内容"时检查同格式的历史文件。视频另核对下载时记录的规格与当前文件；缺少记录的旧视频只有能确认达到所选高度上限时才从历史跳过。
-   - 稳健模式：距上一条成功下载 10–20 秒随机间隔（可取消）；
-   - `build_command` → `_cooled`：遇 HTTP 429 冷却后重试，冷却 5 / 10 分钟（不超过 15 分钟；`Retry-After` 更长就按它）；重试 2 次后第 3 次遇到 429，本条记为未完成，还有待下载的条目时队列再冷却一次，然后继续下一条；
+5. **每条链接**（`Runner.download` 的各步）：
+   - `_settled_before_run`：YouTube 被机器人验证拦住过 → 本条暂缓（`skipped='bot_check'`）；
+   - 同一步：开了"跳过已下载过的内容"时检查同格式的历史文件。视频另核对下载时记录的规格与当前文件；缺少记录的旧视频只有能确认达到所选高度上限时才从历史跳过。
+   - `_paced`：稳健模式，距上一条成功下载 10–20 秒随机间隔（可取消）；
+   - `_prepare` 建 `build_command`（命令行里没有代理；代理记在 `_proxy`，由 `_run_once` 经 `engine_environment` 放进子进程环境）→ `_run_item` → `_cooled`：遇 HTTP 429 冷却后重试，冷却 5 / 10 分钟（不超过 15 分钟；`Retry-After` 更长就按它）；重试 2 次后第 3 次遇到 429，本条记为未完成，还有待下载的条目时队列再冷却一次，然后继续下一条；
    - `_run_once`：yt-dlp 子进程放进作业对象；`_EngineOutput` 只认带本次随机标记的输出行，网页文字伪造不了；`parse_line` 产生 `progress`、`media`、`file`、`title` 事件；cookies 内容不进日志；
-   - 完成后按命名方式改名（`naming.finalize`），统一归档时写归档（`library.Archive`）；发 `item_done`。
+   - 完成后按命名方式改名（`naming.finalize`），统一归档时写归档（`library.Archive`）；`_clean_item` 清理，`_settle` 发 `item_done`。
    - 运行中可经 `Runner.enqueue` 追加链接（"加入队列"）。主动重试按该任务中的队列序号识别，之前一次“已下载过”的事件不能完成新尝试。
-6. **结束**（`download` 的 `finally`）：`unfinished.merge` 把失败、停止、未开始、暂缓的条目按（链接键, 格式）写进未完成清单，已完成的删掉；发 `done`。
+   - 运行中可经 `Runner.withdraw(编号, 链接)` 移除还没开始的项：在 `queue_lock` 下核对这个编号的项确实是这条链接，再把 `pending` 改成 `removed`，`_next` 不再取它；编号对应的是别的链接时什么都不撤、返回 False；不发事件，行号不变。下载页的行和队列项一一对应：`launch` 用 `engine.queue_links`（`_open_queue` 用的同一条判重规则，按 `QueueItem.signature`）建行，被合并的重复链接没有自己的行；引擎仍拿到全部链接、照常记"重复链接已合并"，任务记录也照旧保存全部链接。队列项的状态：`pending` → `active` → `done` / `failed` / `blocked` / `stopped` / `unstarted`，或不运行就 `skipped` / `blocked`，或 `removed`。
+6. **结束**（`download` 的 `finally`，`_close_queue`）：`unfinished.merge` 把失败、停止、未开始、暂缓的条目按（链接键, 格式）写进未完成清单，已完成的删掉；`removed` 的项不进清单、不进 `pending_urls`；发 `done`（`total` 仍是队列项总数，含被移除的）。
 7. **界面收尾**：`on_done` → `set_busy(False)`、更新任务头和侧栏状态；有被暂缓的 YouTube 链接时按 `BOT_RETRY_DELAYS`（30 / 15 / 15 分钟）自动重试。
 
 ## 4. 数据
@@ -114,7 +119,7 @@ YT-DLP 下载器 2.0.5：Windows 上的 yt-dlp 图形界面（CustomTkinter）�
   - `settings.json` 没有版本标记，只有读不出来（不是 JSON 对象）时才改名为 `settings.bad.json`（被占用时 `settings.bad-<时间>.json`）；被别的程序锁住时不改名、不覆盖，本次用默认值。
   
   细节和已知情形见 `docs\DATA.md` 第 6 节。
-- 不保存：cookies 内容（只存文件路径）、代理（只在本次运行有效，日志里屏蔽）。唯一的后台联网是每日向 `api.github.com` 查版本号。
+- 不保存：cookies 内容（只存文件路径）、代理（只在本次运行有效，只经子进程环境交给引擎、不在命令行里，日志里屏蔽）。唯一的后台联网是每日向 `api.github.com` 查版本号。
 
 ## 5. 界面文字
 
@@ -173,9 +178,9 @@ YT-DLP 下载器 2.0.5：Windows 上的 yt-dlp 图形界面（CustomTkinter）�
 
 | 命令 | 做什么 |
 |---|---|
-| `prepare_vendor.py` | 按 `vendor.lock.json` 下载 yt-dlp、Deno、FFmpeg，逐个核对 SHA-256 后填好 `vendor\`（`vendor\` 不进仓库）；锁文件的 `notices`（Python 运行库、curl_cffi、lxml 里所含库的许可文本，各自钉住地址和 SHA-256）下载到 `vendor\licenses\notices`；`--update` 只改锁文件（`notices` 原样保留）；`--record-local` 离线记录现有文件 |
-| `build.py [--skip-tests]` | ① 按 `vendor\manifest.json` 核对 vendor，`vendor\licenses\notices` 与锁文件一致，每条 notice 的 `with` 与本机安装的版本一致；② 串行 `run_tests.py --all`；③ PyInstaller `app.spec`（文件夹版）；④ 暂存到 `build\package-<版本>\YT-DLP下载器`，往 `_internal\vendor\licenses` 补 Python 运行库的 `LICENSE.txt` 、`requirements-lock.txt` 里每个包的许可文件（每次从已安装的元数据重新收集，包括 setuptools 在 `_vendor` 里自带的库）和 Playwright 驱动的 `LICENSE` / `NOTICE`（取自已安装的 playwright），在 exe 旁写 `THIRD-PARTY.txt`（每个第三方程序和库的版本、许可证、源码地址、许可文本位置；FFmpeg 写构建标签、FFmpeg 提交号和构建脚本地址），再写 `build.json`，随后尽力删除 `build\dist`、`build\work`（删不掉只提示）；⑤ 对暂存的 exe 跑 exe 层，再跑发布门禁；⑥ 按发布记录的文件清单打 `build\ytdlp-desktop-<版本>-win64.zip`（`YT-DLP下载器` 文件夹本身，UTF-8 文件名，按路径排序，统一用 `build.json` 的时间，同一暂存目录得到相同字节）和 `.sha256`，有文件含本机用户名、用户目录（含 8.3 写法）或 git 邮箱时拒绝（包里的 zip 和 exe 里的 PYZ 解压后也查）。从不联网下载 |
-| `verification\verify_release.py [--stage 目录]` | 门禁：文件布局与 vendor 哈希，`THIRD-PARTY.txt` 覆盖整个包（vendor 的三个程序版本与清单一致，FFmpeg 写明 GPL、构建标签和提交号，Node.js、Python、Tcl/Tk 和每个收集到的包都有一条；列出的许可文本都存在，`_internal\vendor\licenses` 里每个文件都被列出）；两次 `--self-test`；打包 exe 的夹具下载；界面冒烟；两份测试报告属于这份源码、这些测试（`tests_sha256`）和这个 exe；暂存目录在运行后没变。通过后写 `build\verify\release-<版本>.json`（含逐文件清单） |
+| `prepare_vendor.py` | 按 `vendor.lock.json` 下载 yt-dlp、Deno、FFmpeg，逐个核对 SHA-256 后填好 `vendor\`（`vendor\` 不进仓库）；锁文件的 `notices`（Python 运行库、curl_cffi、lxml 里所含库的许可文本，各自钉住地址和 SHA-256）下载到 `vendor\licenses\notices`；`--update` 只改锁文件（`notices` 原样保留），写之前先核对 yt-dlp 发布的 `SHA2-256SUMS.sig`：按脚本里钉死的上游公钥指纹（`YTDLP_SIGNING_KEY`）只用标准库验 OpenPGP 签名。查这些：签名本身验得过、签名者是钉死指纹的那把钥匙；`SHA2-256SUMS` 里 `yt-dlp.exe` 那一行等于 GitHub API 给的 digest；签名的创建时间（只认签名覆盖的已哈希区）存在，且不早于标签日期前一天的 00:00 UTC（标签必须是 `YYYY.MM.DD` 形式的日期，可带第四段，解析不出就拒绝），这样上游以前签过的旧清单不能冒充新标签；`public.key` 里钉死的主钥后面有类型 0x20 的密钥吊销包，或验签用的子钥后面有 0x28 的子钥吊销包，就拒绝（只看有没有，不验证吊销签名本身）。不查钥匙是否过期。任何一项不符就在写锁文件之前停下（上游换钥时先人工核对新钥，再改这个常量；Deno 和 FFmpeg-Builds 没有这种签名，只核对 GitHub 给的 SHA-256）；`--record-local` 离线记录现有文件 |
+| `build.py [--skip-tests]` | ① 按 `vendor\manifest.json` 核对 vendor，`vendor\licenses\notices` 与锁文件一致，每条 notice 的 `with` 与本机安装的版本一致；② 串行 `run_tests.py --all`；③ PyInstaller `app.spec`（文件夹版）；④ 暂存到 `build\package-<版本>\YT-DLP下载器`，往 `_internal\vendor\licenses` 补 Python 运行库的 `LICENSE.txt` 、`requirements-lock.txt` 里每个包的许可文件（每次从已安装的元数据重新收集，包括 setuptools 在 `_vendor` 里自带的库）和 Playwright 驱动的 `LICENSE` / `NOTICE`（取自已安装的 playwright），在 exe 旁写 `THIRD-PARTY.txt`（每个第三方程序和库的版本、许可证、源码地址、许可文本位置；FFmpeg 写构建标签、FFmpeg 提交号和构建脚本地址），再写 `build.json`，随后尽力删除 `build\dist`、`build\work`（删不掉只提示）；⑤ 对暂存的 exe 跑 exe 层，再跑发布门禁；⑥ 按发布记录的文件清单打 `build\ytdlp-desktop-<版本>-win64.zip`（`YT-DLP下载器` 文件夹本身，UTF-8 文件名，按路径排序，统一用 `build.json` 的时间，同一暂存目录得到相同字节）和 `.sha256`，有文件含本机用户名、用户目录（含 8.3 写法）或 git 邮箱时拒绝（包里的 zip 和 exe 里的 PYZ 解压后也查）；zip 之后从发布记录生成可公开的 `build\ytdlp-desktop-<版本>-win64.release.json`（exe 和文件夹只记名字、不记本机路径，时间都换成 UTC，带 `tests_sha256`，不记提交号；同样做隐私扫描，命中或含绝对路径、本地时间就不写）。从不联网下载 |
+| `verification\verify_release.py [--stage 目录]` | 门禁：文件布局与 vendor 哈希，`THIRD-PARTY.txt` 覆盖整个包（vendor 的三个程序版本与清单一致，FFmpeg 写明 GPL、构建标签和提交号，Node.js、Python、Tcl/Tk 和每个收集到的包都有一条；列出的许可文本都存在，`_internal\vendor\licenses` 里每个文件都被列出）；两次 `--self-test`；打包 exe 的夹具下载；界面冒烟；两份测试报告属于这份源码、这些测试（`tests_sha256`）和这个 exe；暂存目录在运行后没变。通过后写 `build\verify\release-<版本>.json`（含逐文件清单和 `tests_sha256`；内部记录，有本机路径，不公开） |
 | `install_release.py --stage <暂存目录> --target <程序目录> [--dry-run]` | 程序在运行时拒绝；按 `release-<版本>.json` 逐文件核对暂存目录；复制 exe 和 `_internal` 并按清单里这两部分再核对（`THIRD-PARTY.txt` 只随 zip 发出，不安装）；上一版移进 `_previous\`；改名切换（写 `install-receipt.json` 是提交点）；在安装位置自检、下载冒烟、界面冒烟；任何一步失败自动回滚。`data\`、`下载文件\` 不碰 |
 | `install_release.py --target <程序目录> --rollback` | 按 `install-receipt.json` 把当前版本移到 `_rolledback-<版本>\`，恢复上一版。中途断电留下的 `install-journal.json` 在下次运行时先被撤销或补完 |
 

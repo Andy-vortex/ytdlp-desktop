@@ -27,7 +27,7 @@ import paths
 import procutil
 import unfinished
 import updater
-# (2.0.0 S2 P4) Used unqualified here (Runner._run_once, diagnostics); the 1.5.1 copies of the paths
+# (2.0.0) Used unqualified here (Runner._run_once, diagnostics); the 1.5.1 copies of the paths
 # names (RESOURCE_ROOT, VENDOR, BIN, APP_DIR, STATE_DIR, engine_version) are gone: import them from paths
 # / updater.
 from procutil import HIDDEN, process_environment
@@ -35,7 +35,7 @@ from updater import engine_path
 import urls as urltools   # under another name: Runner.download keeps its parameter ``urls``
 
 APP_NAME = 'YT-DLP下载器'
-APP_VERSION = '2.0.5'
+APP_VERSION = '2.0.6'
 # The persisted format values (the preset ids, formats.MODES) and resolutions ('best': no limit).
 MODES = formats.MODES
 RESOLUTIONS = (formats.BEST, '2160p / 4K', '1440p', '1080p', '720p', '480p')
@@ -77,9 +77,9 @@ ERROR_REASONS = (
     (re.compile(r'Unsupported URL', re.I), msg('core.reason.unsupported')),
 )
 NETWORK_REASON = msg('core.reason.network')
-# (polish, ui-daily-flow-2; a deviation from WP2 section _note_line) yt-dlp appends its bug-report
+# yt-dlp appends its bug-report
 # text, which ends in "Confirm you are on the latest version", to some transport errors (a proxy
-# that is down).  STALE_PATTERN stays as H8 has it; a line that is a transport or proxy failure
+# that is down).  STALE_PATTERN stays as it was; a line that is a transport or proxy failure
 # never marks the engine as outdated.
 _TRANSPORT_FAILURE = re.compile(r'Unable to connect to proxy|ProxyError|Tunnel connection failed|'
                                 + next(pattern.pattern for pattern, reason in ERROR_REASONS if reason == NETWORK_REASON),
@@ -87,7 +87,7 @@ _TRANSPORT_FAILURE = re.compile(r'Unable to connect to proxy|ProxyError|Tunnel c
 BOT_CHECK_REASON = msg('core.reason.bot_check')
 STALE_REASON = msg('core.reason.stale')
 ENGINE_ERROR_REASON = msg('core.reason.engine_error')
-# (1.8.0, S1) The reason of the waiting events of _run_once's own sleep / retry countdown.
+# (1.8.0) The reason of the waiting events of _run_once's own sleep / retry countdown.
 WAIT_PACE_OR_RETRY = msg('core.wait.pace_or_retry')
 # "[youtube] AAA: " in front of an engine error; never "[WinError 5] ...: " or "[Errno 2] ...: ",
 # whose text is the cause itself.
@@ -115,7 +115,7 @@ def explain_error(text, code=1, bot_check=False, stale=False) -> str:
     if isinstance(text, messages.Message):
         if fallback == text[:70]:
             return cut(text, 70)
-        # (final review 1, ZH-1) edge whitespace or an extractor prefix: the 1.7.0 zh text, key kept
+        # edge whitespace or an extractor prefix: the 1.7.0 zh text, key kept
         # (rebuilt the way cut() rebuilds a Message)
         return messages.Message(fallback, text.key, text.params)
     return messages.raw(fallback) if isinstance(text, messages.Raw) else fallback
@@ -277,7 +277,7 @@ COOKIE_ECHO_PATTERN = re.compile(r'cookie file entry|cookies? file\b.*?:\s*[\'"]
 _TABS = re.compile(r'\\t|\t')
 COOKIE_LINE_SKIPPED = msg('core.cookies.line_skipped')
 COOKIE_LINE_FAILED = msg('core.cookies.line_failed')
-# (1.8.0, D-H-1) The item's error for such a line: the text 1.7.0 stored (COOKIE_LINE_FAILED without its
+# (1.8.0) The item's error for such a line: the text 1.7.0 stored (COOKIE_LINE_FAILED without its
 # 'ERROR: '), now with a key of its own.
 COOKIE_LINE_ITEM = msg('core.cookies.line_failed_item')
 
@@ -298,8 +298,8 @@ def _entry_options(options) -> dict:
 
 
 def load_unfinished(log=None) -> list[dict]:
-    """The entries of the unfinished list (see unfinished.py).  With ``log`` (the window's start, 2.0.0
-    PLAN 3.10) a list file that gives no entry is set aside now and reported to ``log``."""
+    """The entries of the unfinished list (see unfinished.py).  With ``log`` (the window's start, 2.0.0;
+    docs/DATA.md section 6) a list file that gives no entry is set aside now and reported to ``log``."""
     return unfinished.load_at_start(log) if log is not None else unfinished.load()
 
 
@@ -324,7 +324,7 @@ COMMAND_LINE_LIMIT = 32000
 class LinkTooLong(ValueError):
     """build_command: the link's command line would exceed COMMAND_LINE_LIMIT.  A ValueError like
     every other refusal, so the Runner fails this item alone; the download page lets such a link
-    go to the Runner instead of refusing the whole job (final-merge, core request 2)."""
+    go to the Runner instead of refusing the whole job."""
 # The extensions of a cover picture the engine writes or converts beside the work name.
 PICTURE_EXTENSIONS = ('.jpg', '.jpeg', '.webp', '.png')
 # 'Title [id].jpg': a picture with the engine's work name (naming.OUTPUT_TEMPLATE).
@@ -396,7 +396,7 @@ def temp_path(options):
 def clean_app_work(folder=None, now=None) -> int:
     """Remove what stopped downloads left in the work folder beside the program; never raises.
 
-    The same age rule as the state folder's work folder (paths.clean_work, final-architecture-1):
+    The same age rule as the state folder's work folder (paths.clean_work):
     a resumable partial download (*.part, *.ytdl, *.part-FragN), a finished format part
     ('Title [id].f137.mp4'), the original before audio extraction and any other plain file stay
     paths.WORK_MAX_AGE (7 days), so a stopped download that is retried within that time
@@ -433,7 +433,7 @@ def build_command(url, options, temp=True):
         if options.embed_cover and preset.cover:
             # The cover picture's final place is the work folder too: the engine then never takes
             # a picture of the owner's named '<work name>.jpg' in the output folder as the
-            # cover, embeds it and deletes it (final-data-safety-2).
+            # cover, embeds it and deletes it.
             command += ['-P', 'thumbnail:' + str(work)]
     command += ['-o', naming.output_template(naming.video_scope(preset, options.resolution)),
                 '--progress-template', 'download:__GUI_PROGRESS__%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress.status)s',
@@ -456,10 +456,11 @@ def build_command(url, options, temp=True):
     else:
         command += ['--no-playlist', '--playlist-items', '1']
     if options.proxy.strip():
+        # Checked here; the engine gets the proxy in its environment only (engine_environment), so
+        # that the address and its password never stand on a command line other programs can read.
         parsed = urllib.parse.urlsplit(options.proxy.strip())
         if parsed.scheme not in ('http', 'https', 'socks5', 'socks5h') or not parsed.hostname:
             raise ValueError(msg('core.proxy.scheme'))
-        command += ['--proxy', options.proxy.strip()]
     if options.cookies.strip():
         command += ['--cookies', str(check_cookie_file(options.cookies.strip()))]
     referer = options.referers.get(url, '')
@@ -484,7 +485,7 @@ def build_command(url, options, temp=True):
     command += ['--', url]
     if len(subprocess.list2cmdline(command)) > COMMAND_LINE_LIMIT:
         # Windows would refuse to start the engine (WinError 206), which looks like a broken
-        # engine and stops the queue: refused here, this link fails alone (final-privacy-security-2).
+        # engine and stops the queue: refused here, this link fails alone.
         raise LinkTooLong(msg('core.links.too_long', length=len(url), url=urltools.display(url)))
     return command
 
@@ -497,14 +498,27 @@ def probe_args() -> list[str]:
     link, arguments = 'https://example.invalid/probe', []
     for preset in formats.PRESETS:
         arguments += build_command(link, Options(Path(tempfile.gettempdir()), preset.id, playlist=True, batch_safe=True,
-                                                 subtitles=True, proxy='http://127.0.0.1:9',
-                                                 referers={link: 'https://example.invalid/'}))[1:-2]
+                                                 subtitles=True, referers={link: 'https://example.invalid/'}))[1:-2]
     arguments += build_command(link, Options(Path(tempfile.gettempdir())))[1:-2]
     # (1.7.0) The words the Runner adds for a playlist or archive run (_present_filters, a config
     # file for many of them: '-' reads the probe's empty stdin) and for an older file in another
     # format (_keeping_source).
     arguments += ['--match-filters', "id!~='^x$'", '--config-locations', '-', KEEP_SOURCE]
     return arguments
+
+
+def engine_environment(environment, proxy):
+    """The environment of an engine run for the item's ``proxy``: unchanged without one; with one, a
+    copy without any inherited *_PROXY variable (whatever its case, NO_PROXY too: it would let some
+    requests bypass the proxy) and with HTTP_PROXY, HTTPS_PROXY and ALL_PROXY set to it, which the
+    engine reads as it read --proxy (ALL_PROXY: the protocols without a variable of their own).
+    Pure: ``environment`` itself (and os.environ) is never changed."""
+    proxy = (proxy or '').strip()
+    if not proxy:
+        return environment
+    result = {name: value for name, value in environment.items() if not name.upper().endswith('_PROXY')}
+    result.update(HTTP_PROXY=proxy, HTTPS_PROXY=proxy, ALL_PROXY=proxy)
+    return result
 
 
 def number(raw):
@@ -542,8 +556,8 @@ def parse_line(line):
 
 class QueueItem:
     """One link of a run.  ``state``: pending -> active -> done | failed | blocked | stopped |
-    unstarted, or pending -> skipped | blocked without running; what is still pending when the
-    run ends becomes unstarted.  ``ran`` is True once the engine was started for the item."""
+    unstarted, or pending -> skipped | blocked without running, or pending -> removed (Runner.withdraw);
+    what is still pending when the run ends becomes unstarted.  ``ran`` is True once the engine was started for the item."""
 
     def __init__(self, index, url, options, origin=None):
         self.index = index
@@ -572,9 +586,24 @@ class QueueItem:
         return self.key, self.format
 
 
+def queue_links(urls, options, overrides=None) -> tuple:
+    """(2.0.6) (kept, merged): the links of a run as its queue keeps them, and the ones it merges.  A
+    link whose QueueItem.signature an earlier link of ``urls`` already has runs once.  Runner._open_queue
+    builds its items from ``kept``; the download page builds its rows from it, so that row n is item n."""
+    kept, merged, seen = [], [], set()
+    for url in urls:
+        signature = QueueItem(0, url, (overrides or {}).get(url, options)).signature()
+        if signature in seen:
+            merged.append(url)
+            continue
+        seen.add(signature)
+        kept.append(url)
+    return kept, merged
+
+
 def _masked(text, options) -> str:
     """Engine text that is kept (item_done.error, the unfinished list, the history) without the
-    proxy address, which may carry a password.  (1.8.0, P8) messages.masked: the same replacements
+    proxy address, which may carry a password.  (1.8.0) messages.masked: the same replacements
     as 1.7.0, on the text and on the raw params of a message, whose type and key are kept."""
     text = str(text or '')
     proxy = options.proxy.strip() if options is not None else ''
@@ -858,7 +887,7 @@ def _owner_pictures(listing, url, multi=False) -> list:
     picture extensions): those whose [id] belongs to the link (as in _old_partials), and for a
     link that stands for several files or whose id cannot be guessed, every picture with a
     work name.  With --no-overwrites the engine would embed such a picture and then delete it,
-    or overwrite it with a converted cover (final-data-safety-2)."""
+    or overwrite it with a converted cover."""
     link_id = '' if multi else _link_id(url).lower()
     found = []
     for path in listing:
@@ -880,7 +909,7 @@ def _belongs_to(tag, link_id) -> bool:
 def _other_formats(listing, url, preset) -> list:
     """Files in the output folder (paths from _listing) that hold this link in another media
     format under the engine's work name, e.g. 'Title [id].mp4' from an earlier download when
-    an MP3 is asked for now (final-regression-gate-1).  The engine takes such a file as already
+    an MP3 is asked for now.  The engine takes such a file as already
     downloaded and converts it, and without -k it deletes it right after the conversion, often
     before the "has already been downloaded" line has been read and the engine could be
     stopped.  An item with such a file therefore runs with -k from the start.  The id rule is
@@ -905,9 +934,9 @@ def _other_formats(listing, url, preset) -> list:
 
 
 # A subtitle file the engine writes under the work name before it embeds it ('Title [id].en.vtt').
-# Without -k the engine deletes it after embedding; with -k it stays (rv-findings-2-2).
+# Without -k the engine deletes it after embedding; with -k it stays.
 _WORK_SUBTITLE = re.compile(r' \[([^\[\]]+)\]\.[^.\\/\[\]]+\.(?:vtt|srt|ass|ssa|ttml|srv[123]|json3|sbv|lrc|dfxp)$', re.I)
-# (1.7.0, v-core-3-c3-stop-leaves-temp-mkv) What the engine's ffmpeg steps write beside a file they change
+# (1.7.0) What the engine's ffmpeg steps write beside a file they change
 # and then rename onto it ('Title [id].temp.mkv' of the subtitle, tag and cover steps; 'Title [id].temp'
 # for a file without an extension; the chapter list 'Title [id].meta').  A Stop or a failure while such a
 # step runs leaves it.  Group 1 is the id.
@@ -920,7 +949,7 @@ SKELETON_CHARS = 12
 _FILTERED = re.compile(r'^\[download\] (.*?) does not pass filter \(.*\), skipping \.\.\s*$', re.S)
 
 
-# (1.7.0 fix round 2, v-core-2-c5-audio-best-other-format) audio_best ('--audio-format best') keeps
+# (1.7.0) audio_best ('--audio-format best') keeps
 # the site's audio as it is, so its finished file can have an extension that another preset's fixed
 # conversion gives as well: '.mp3' (audio_mp3), '.flac' (audio_flac), '.wav' (audio_wav) and '.m4a'
 # (audio_m4a).  Such a file is the one audio_best would take as already downloaded (or convert onto)
@@ -989,7 +1018,7 @@ def _filter_text(text) -> str:
 # What may stand between two characters of a skeleton: anything that is not a letter or a digit.
 # The underscore is part of it because the engine writes one for characters it replaces in a file
 # name ('10:30' becomes '10_30'), so an underscore of the file name may stand for a colon of the
-# site's title (1.7.0 fix round 1).
+# site's title (1.7.0).
 SKELETON_GAP = '[\\W_]*'
 
 
@@ -1007,7 +1036,7 @@ def _skeleton(title) -> str:
 def _title_test(titles) -> str:
     """The match-filter test "the title is none of these files' titles" (_skeleton).  It ignores
     letter case, as Windows file names do: the engine finds 'my song [id].mp3' under the site's new
-    spelling 'My Song' (1.7.0 fix round 2, v-core-2-c5-case-only-title-change).  Python wants a
+    spelling 'My Song' (1.7.0).  Python wants a
     global inline flag at the very start of the pattern."""
     return f"title!~='(?i)^{SKELETON_GAP}(?:" + '|'.join(sorted({_skeleton(title) for title in titles})) + ")'"
 
@@ -1025,7 +1054,7 @@ def _format_test(extensions) -> str:
 
 def _present_filters(present, shared=None, scope='') -> list:
     """--match-filters arguments that keep the engine away from the media of ``present``
-    (_present_media) in a playlist or archive run (final-data-safety-1): an entry whose id is not
+    (_present_media) in a playlist or archive run: an entry whose id is not
     there passes the first filter; an entry with such an id passes only when its title is another
     one (then the engine would not find the file either and downloads it under the new name).  An
     entry that passes no filter is skipped before the engine touches anything of it: no download, no
@@ -1054,7 +1083,7 @@ def _present_filters(present, shared=None, scope='') -> list:
 
 
 # The config file that carries the filters of a playlist or archive run when they do not fit on the
-# command line (1.7.0 fix round 1): the engine reads it through --config-locations, which
+# command line (1.7.0): the engine reads it through --config-locations, which
 # --ignore-config still honours.
 FILTER_CONFIG = 'filters.conf'
 
@@ -1094,7 +1123,7 @@ def _sentence(error) -> str:
     """An error's text without its own closing full stop (Windows' messages end in '。'),
     for a log line that adds its own.
 
-    (1.8.0 WP-6, MESSAGES.md 15 A11.5) An error that carries a Message keeps it: its text is cut
+    (1.8.0) An error that carries a Message keeps it: its text is cut
     before the closing stop with cut(), which keeps the key (en shows the whole message), instead of
     a str method that would flatten it.  The zh text is the 1.7.0 one either way."""
     text = message_of(error)
@@ -1149,57 +1178,18 @@ class Runner:
         self.process = None
         self.lock = threading.Lock()
         self.bot_check = False
+        self._bot_checks = 0     # items of the running queue that met a bot check (the done event)
         self.library = library
         self.archive = None
         self.archive_folder = None
         self.archive_errors = []
-        self.last_error = ''
         self.job = procutil.JobObject()
-        # What the output of the running item told (reset per item by download()).
-        self.stale = False
         self.engine_error = False
-        self.subs_failed = False
         self.wait_kind = 'rate_limit'
-        self._renamed = {}
         self._current = None
         self._intercept_logged = False
-        # Per item: the engine's work folder (temp_path) and what was in the output folder
-        # before the item started (a file found there is never renamed).
-        self._work = None
-        self._existing = set()
         self._cleaned = set()
-        # Per item: the cover pictures the engine wrote for it (its "Writing video thumbnail ... to:"
-        # lines) in the output or work folder; what is left of them when the item ends is removed.
-        self._covers = []
-        self._cover_folders = set()
-        # A file that was already in the output folder and that the engine reported as already
-        # downloaded (the engine is stopped before it changes it).
-        self._kept = None
-        # A file of another format of the link that was already in the output folder (the
-        # source of a conversion, e.g. an older MP4 before audio extraction): the engine is
-        # stopped before it can convert and delete it, and the item runs again with -k.
-        self._source = None
-        self._keep_source = False
-        # Whether the item runs with -k from the start because such a file was in the output
-        # folder before it began (_other_formats): the engine is then not stopped for it.
-        self._keep_early = False
-        # Whether the engine's own sealed before_dl line (the title) came for the running item:
-        # its "already downloaded" line comes after it, never before.
-        self._at_download = False
-        self._video_stems = set()  # absolute work stems observed in the sealed before_dl marker
-        self._video_sources = set()
-        # Per item (1.7.0): the HTTP 429 retries used so far, shared by the item's main run and its
-        # reruns (_cooled); the media ids the engine reported (media lines), for the clean-up of
-        # what -k kept (_discard_subtitles); the files that were the preset's finished files in the
-        # output folder before a playlist or archive item and that the engine was kept away from
-        # (_present_media, _present_filters).
-        self._rate_attempt = 0
-        self._media_ids = []
-        self._present = {}
-        self._filters = []
-        # The run folder of the item's filter config file when its filters did not fit on the
-        # command line (1.7.0 fix round 1, _skip_present / _drop_filter_config).
-        self._filter_dir = None
+        self._reset_item()
         # This runner's seal for the private output markers (see _seal_command).
         self._seal = '__GUI' + os.urandom(8).hex() + '_'
         # The queue.  queue_lock guards items, inbox, opened and closed, nothing else; nothing is
@@ -1214,6 +1204,45 @@ class Runner:
         self.blocked = False     # a YouTube bot check was met: the other YouTube links of this run wait
         self.origins = {}        # cleaned link -> the spelling the user gave; set by the caller
         self._archives = {}
+
+    def _reset_item(self):
+        """The state of one item, as it is before the item starts (__init__, and download() for
+        each item)."""
+        # What the output of the running item told.
+        self.last_error, self.stale, self.subs_failed, self._renamed = '', False, False, {}
+        # The engine's work folder (temp_path) and what was in the output folder before the item
+        # started (a file found there is never renamed).
+        self._work, self._existing = None, set()
+        # The cover pictures the engine wrote for it (its "Writing video thumbnail ... to:" lines)
+        # in the output or work folder; what is left of them when the item ends is removed.
+        self._covers, self._cover_folders = [], set()
+        # A file that was already in the output folder and that the engine reported as already
+        # downloaded (the engine is stopped before it changes it).
+        self._kept = None
+        # A file of another format of the link that was already in the output folder (the
+        # source of a conversion, e.g. an older MP4 before audio extraction): the engine is
+        # stopped before it can convert and delete it, and the item runs again with -k.
+        # Whether the engine's own sealed before_dl line (the title) came for the running item:
+        # its "already downloaded" line comes after it, never before.
+        self._source, self._keep_source, self._at_download = None, False, False
+        self._video_stems = set()  # absolute work stems observed in the sealed before_dl marker
+        self._video_sources = set()
+        # Whether the item runs with -k from the start because such a file was in the output
+        # folder before it began (_other_formats): the engine is then not stopped for it.
+        self._keep_early = False
+        # The run folder of the item's filter config file when its filters did not fit on the
+        # command line (1.7.0, _skip_present / _drop_filter_config); one an earlier
+        # item left when it ended before its own clean-up is removed here.
+        self._drop_filter_config()
+        # (1.7.0) The HTTP 429 retries used so far, shared by the item's main run and its reruns
+        # (_cooled); the media ids the engine reported (media lines), for the clean-up of what -k
+        # kept (_discard_subtitles); the files that were the preset's finished files in the output
+        # folder before a playlist or archive item and that the engine was kept away from
+        # (_present_media, _present_filters).
+        self._rate_attempt, self._media_ids, self._present, self._filters = 0, [], {}, []
+        # The proxy of the item's engine runs (its main run and its reruns): set by _prepare, handed
+        # to the engine in its environment by _run_once (engine_environment), never on its command line.
+        self._proxy = ''
 
     def cancel(self):
         self.cancelled.set()
@@ -1283,12 +1312,6 @@ class Runner:
         identical copy is discarded and a different one is placed beside the old file under
         the collision rule.
         """
-        def say(text):
-            try:
-                self.emit('log', text)
-            except Exception:
-                pass
-
         try:
             item = self._current
             if kind == 'title' and isinstance(value, dict) and isinstance(value.get('title'), str):
@@ -1303,90 +1326,10 @@ class Runner:
                             self._video_sources.add(_normal(Path(self._work) / Path(filename).name))
                 value = value['title']
             if kind == 'log' and isinstance(value, str):
-                if _cookie_echo(value, self._uses_cookies()):
-                    # Never the line itself: it repeats a line of the cookies file.
-                    return 'log', COOKIE_LINE_FAILED if value.startswith('ERROR:') else COOKIE_LINE_SKIPPED
-                filtered = _FILTERED.match(value)
-                if filtered and self._present:
-                    # An entry whose finished file was there before the item (_present_filters): the
-                    # engine's line repeats the whole filter; one short line instead.
-                    return 'log', msg('core.engine.present_skipped', name=filtered.group(1))
-                written = _THUMBNAIL_WRITTEN.match(value)
-                if written and _normal(Path(written.group(1)).parent) in self._cover_folders:
-                    self._covers.append(written.group(1))     # removed when the item ends (_discard_covers)
-                match = ALREADY_PATTERN.match(value)
-                if match and item is not None and not item.multi and not item.options.archive_root \
-                        and self._kept is None and self._at_download \
-                        and _normal(match.group(1)) in self._existing and os.path.isfile(match.group(1)):
-                    found = match.group(1)
-                    if _is_final_file(found, item.preset):
-                        # The item's own finished file was there before this item: the engine
-                        # would now add tags and the cover to it in place.  It is stopped first;
-                        # the file stays as it was.
-                        self._kept = found
-                        self._stop_engine()
-                        say(msg('core.engine.kept_existing', name=Path(found).name))
-                    elif self._source is None and not _FORMAT_PART.search(Path(found).name) \
-                            and (self._keep_early or not self._keep_source):
-                        # Another format of this link (an older MP4 before audio extraction or
-                        # remuxing): the engine would convert it and delete it.
-                        self._source = found
-                        if self._keep_early:
-                            # Already running with -k: it converts the file and leaves it.
-                            say(_source_line(Path(found).name))
-                        else:
-                            # Stopped first; download() runs the item once more with -k.
-                            self._stop_engine()
-                return kind, value
+                return 'log', self._log_line(value, item)
             if kind == 'media' and isinstance(value, dict) and isinstance(value.get('filepath'), str) \
                     and value.get('id') not in (None, ''):
-                filepath = final = value['filepath']
-                if str(value['id']) not in self._media_ids:
-                    self._media_ids.append(str(value['id']))
-                options = item.options if item is not None else None
-                if options is not None and naming.renames(options.naming, options.playlist, options.archive_root):
-                    source, folder = filepath, None
-                    existed = _normal(filepath) in self._existing
-                    work = self._work
-                    if work is not None:
-                        # A file with the work name was already in the output folder and the engine
-                        # downloaded anyway (a format it converts after the download): it then leaves
-                        # the new file in the work folder and reports the old one.  The old file is
-                        # not ours to rename; the new one is fetched and placed beside it.
-                        waiting = Path(work) / Path(filepath).name
-                        if waiting != Path(filepath) and waiting.is_file():
-                            source, folder = str(waiting), Path(filepath).parent
-                    if existed and folder is not None and _same_content(source, filepath):
-                        # The new copy is byte for byte the file that is already there: not a second copy.
-                        try:
-                            os.remove(source)
-                            folder = None
-                        except OSError:
-                            pass
-                    if existed and folder is None:
-                        say(msg('core.engine.kept_existing', name=Path(filepath).name))
-                    else:
-                        final = naming.finalize(source, value['id'], options.naming,
-                                                audio=item.preset is None or item.preset.kind == 'audio',
-                                                log=say, folder=folder,
-                                                scope=naming.video_scope(item.preset, options.resolution))
-                        if final == source and folder is not None:
-                            final = filepath     # it could not be fetched: report what the engine reported
-                self._renamed[filepath] = final
-                if item is not None:
-                    if isinstance(value.get('title'), str) and value['title']:
-                        item.title = _safe_text(value['title'])
-                    item.path = final
-                    extractor = value.get('extractor_key')
-                    if isinstance(extractor, str) and extractor and extractor.lower() != 'generic':
-                        key = f'{extractor.lower()}:{value["id"]}'
-                        if key not in item.media_keys:
-                            item.media_keys.append(key)
-                delivered = dict(value, filepath=final, index=item.index if item is not None else None)
-                proof = self._file_receipt(final, item) if item is not None else None
-                if proof is not None:
-                    delivered['video'] = proof
-                return 'media', delivered
+                return 'media', self._media_line(value, item)
             if kind == 'file' and isinstance(value, str):
                 return 'file', self._renamed.pop(value, value)
             if kind == 'title' and isinstance(value, str) and item is not None:
@@ -1398,6 +1341,105 @@ class Runner:
                 self._intercept_logged = True
                 applog.get('engine').exception('output line could not be processed')
         return kind, value
+
+    def _say(self, text):
+        """A log line from _intercept's helpers; never raises."""
+        try:
+            self.emit('log', text)
+        except Exception:
+            pass
+
+    def _log_line(self, value, item):
+        """_intercept for a log line: the line to show instead of it (cookies echo, an entry skipped
+        by _present_filters) or the line itself, after noting a cover picture and the engine's
+        "already downloaded" line for a file that was there before the item (_kept, _source)."""
+        if _cookie_echo(value, self._uses_cookies()):
+            # Never the line itself: it repeats a line of the cookies file.
+            return COOKIE_LINE_FAILED if value.startswith('ERROR:') else COOKIE_LINE_SKIPPED
+        filtered = _FILTERED.match(value)
+        if filtered and self._present:
+            # An entry whose finished file was there before the item (_present_filters): the
+            # engine's line repeats the whole filter; one short line instead.
+            return msg('core.engine.present_skipped', name=filtered.group(1))
+        written = _THUMBNAIL_WRITTEN.match(value)
+        if written and _normal(Path(written.group(1)).parent) in self._cover_folders:
+            self._covers.append(written.group(1))     # removed when the item ends (_discard_covers)
+        match = ALREADY_PATTERN.match(value)
+        if match and item is not None and not item.multi and not item.options.archive_root \
+                and self._kept is None and self._at_download \
+                and _normal(match.group(1)) in self._existing and os.path.isfile(match.group(1)):
+            found = match.group(1)
+            if _is_final_file(found, item.preset):
+                # The item's own finished file was there before this item: the engine
+                # would now add tags and the cover to it in place.  It is stopped first;
+                # the file stays as it was.
+                self._kept = found
+                self._stop_engine()
+                self._say(msg('core.engine.kept_existing', name=Path(found).name))
+            elif self._source is None and not _FORMAT_PART.search(Path(found).name) \
+                    and (self._keep_early or not self._keep_source):
+                # Another format of this link (an older MP4 before audio extraction or
+                # remuxing): the engine would convert it and delete it.
+                self._source = found
+                if self._keep_early:
+                    # Already running with -k: it converts the file and leaves it.
+                    self._say(_source_line(Path(found).name))
+                else:
+                    # Stopped first; download() runs the item once more with -k.
+                    self._stop_engine()
+        return value
+
+    def _media_line(self, value, item):
+        """_intercept for a media line (a finished file): the event to emit, with the file's final
+        name (naming.finalize), the item's index and the video receipt; the item takes the
+        file's title, path and media key."""
+        filepath = final = value['filepath']
+        if str(value['id']) not in self._media_ids:
+            self._media_ids.append(str(value['id']))
+        options = item.options if item is not None else None
+        if options is not None and naming.renames(options.naming, options.playlist, options.archive_root):
+            source, folder = filepath, None
+            existed = _normal(filepath) in self._existing
+            work = self._work
+            if work is not None:
+                # A file with the work name was already in the output folder and the engine
+                # downloaded anyway (a format it converts after the download): it then leaves
+                # the new file in the work folder and reports the old one.  The old file is
+                # not ours to rename; the new one is fetched and placed beside it.
+                waiting = Path(work) / Path(filepath).name
+                if waiting != Path(filepath) and waiting.is_file():
+                    source, folder = str(waiting), Path(filepath).parent
+            if existed and folder is not None and _same_content(source, filepath):
+                # The new copy is byte for byte the file that is already there: not a second copy.
+                try:
+                    os.remove(source)
+                    folder = None
+                except OSError:
+                    pass
+            if existed and folder is None:
+                self._say(msg('core.engine.kept_existing', name=Path(filepath).name))
+            else:
+                final = naming.finalize(source, value['id'], options.naming,
+                                        audio=item.preset is None or item.preset.kind == 'audio',
+                                        log=self._say, folder=folder,
+                                        scope=naming.video_scope(item.preset, options.resolution))
+                if final == source and folder is not None:
+                    final = filepath     # it could not be fetched: report what the engine reported
+        self._renamed[filepath] = final
+        if item is not None:
+            if isinstance(value.get('title'), str) and value['title']:
+                item.title = _safe_text(value['title'])
+            item.path = final
+            extractor = value.get('extractor_key')
+            if isinstance(extractor, str) and extractor and extractor.lower() != 'generic':
+                key = f'{extractor.lower()}:{value["id"]}'
+                if key not in item.media_keys:
+                    item.media_keys.append(key)
+        delivered = dict(value, filepath=final, index=item.index if item is not None else None)
+        proof = self._file_receipt(final, item) if item is not None else None
+        if proof is not None:
+            delivered['video'] = proof
+        return delivered
 
     def _file_receipt(self, path, item):
         """Only a file this run produced earns a new receipt; kept files retain prior evidence."""
@@ -1413,8 +1455,10 @@ class Runner:
                 if (row and _normal(row.get('path') or '') == _normal(path) and row.get('video')
                         and _history_matches(row, item, self.cancelled)):
                     return row['video']
-            except Exception:
-                pass
+            except Exception as error:
+                # The file stays reported without its receipt; a later skip check falls back to probing it.
+                applog.get('engine').warning('kept file: its video receipt could not be read (%s: %s)',
+                                             type(error).__name__, error)
         return None
 
     def _uses_cookies(self) -> bool:
@@ -1426,7 +1470,7 @@ class Runner:
         if line.startswith('ERROR:'):
             if _cookie_echo(line, self._uses_cookies()):
                 line = COOKIE_LINE_FAILED       # the item's error never repeats a cookies-file line
-                self.last_error = COOKIE_LINE_ITEM      # (1.8.0, D-H-1) the 1.7.0 text, with its key
+                self.last_error = COOKIE_LINE_ITEM      # (1.8.0) the 1.7.0 text, with its key
             else:
                 self.last_error = messages.raw(line[6:].strip()[:200])     # (1.8.0) raw engine text
         if STALE_PATTERN.search(line) and not _TRANSPORT_FAILURE.search(line):
@@ -1449,7 +1493,7 @@ class Runner:
                 run_tmp = str(paths.run_dir(paths.tmp_dir()))
             except OSError:
                 run_tmp = None
-            environment = process_environment()
+            environment = engine_environment(process_environment(), self._proxy)
             if run_tmp:
                 environment.update(TEMP=run_tmp, TMP=run_tmp)
             try:
@@ -1576,6 +1620,24 @@ class Runner:
                 accepted.append(self._retry_request(item) if retry else url)
         return accepted
 
+    def withdraw(self, index, url) -> bool:
+        """Take the link ``url`` with item number ``index`` out of the running queue before it starts: a
+        pending item (in the queue or still in the inbox) becomes 'removed', which _next never takes
+        and the end of the run neither counts as unfinished nor stores.  True when it was withdrawn;
+        False when there is no such item, item ``index`` is another link (2.0.6: the caller's row does
+        not stand for it), it has started or ended, or the queue is closed.  Callable from any thread;
+        never emits.  The item keeps its number: later numbers do not move."""
+        with self.queue_lock:
+            if self.closed:
+                return False
+            for item in self.items + self.inbox:
+                if item.index == index:
+                    if item.state != 'pending' or item.url != url:
+                        return False
+                    item.state = 'removed'
+                    return True
+        return False
+
     def enqueue_retry(self, urls, options=None):
         """Accept an explicit request and return its identities from the same queue-lock scope."""
         return self.enqueue(urls, options, retry=True)
@@ -1588,7 +1650,7 @@ class Runner:
     def _queued(self, moved, total):
         """The payload of a queued event for items that left the inbox.
 
-        'urls' and 'overrides' (keyed by link) as in 1.6.0; 'items' (1.7.0, additive, q-minor-2)
+        'urls' and 'overrides' (keyed by link) as in 1.6.0; 'items' (1.7.0, additive)
         holds one entry per moved item in queue order, {'url', 'format'} plus 'options' when they
         differ from the run's, so that the same link in two formats keeps both in the history
         record (Library.download_event).  'overrides' alone keeps only the last format of a link."""
@@ -1714,8 +1776,8 @@ class Runner:
                 continue
 
     def _discard_subtitles(self, item, folder):
-        """Remove the subtitle files an item that ran with -k left after embedding them
-        (rv-findings-2-2): '<work name>.<language>.vtt' and the other subtitle formats in the
+        """Remove the subtitle files an item that ran with -k left after embedding them:
+        '<work name>.<language>.vtt' and the other subtitle formats in the
         output folder and the work folder, which the engine itself deletes without -k.  Only files
         that were not in the output folder before the item (self._existing) and whose [id] is
         this link's (_link_id), the id of the older file the item converted (self._source) or an
@@ -1753,7 +1815,7 @@ class Runner:
         return ids, _link_id(item.url).lower()
 
     def _discard_intermediates(self, item, folder):
-        """(1.7.0, v-core-3-c3-stop-leaves-temp-mkv) Remove the intermediate files of the engine's
+        """(1.7.0) Remove the intermediate files of the engine's
         ffmpeg steps that the item left in the output folder (_WORK_INTERMEDIATE: '<work name>.temp.mkv'
         and the like).  An item with -k converts the older file of its link in place and an item
         without a work folder post-processes beside its file, so those steps run in the owner's folder,
@@ -1782,7 +1844,7 @@ class Runner:
                 continue
 
     def _discard_unfinished(self, item, files, folder=None):
-        """(1.7.0, v-core-3-c3-stop-leaves-temp-mkv) For an item with -k that converted the older file
+        """(1.7.0) For an item with -k that converted the older file
         of its link in place (self._source) and then did not deliver (a Stop or a failure): remove the
         preset's file the conversion had begun beside the older file, e.g. 'Title [id].mkv' beside
         'Title [id].mp4', remuxed but without the subtitles, tags or cover still to come, or cut short.
@@ -1821,7 +1883,7 @@ class Runner:
 
     def _cooled(self, command, index, files):
         """_run_once(command) with the queue's HTTP 429 handling: the attempt loop of 1.6.0's main
-        path, moved here unchanged (c3-retry-ratelimit) so that the item's reruns (with -k, without
+        path, moved here unchanged so that the item's reruns (with -k, without
         subtitles) go through it too.  A 429 cools down and runs the command again, at most
         MAX_RATE_LIMIT_RETRIES times per item (self._rate_attempt, shared by the main run and the
         reruns, reset per item); when they are used up the item fails and the whole queue pauses
@@ -1847,8 +1909,9 @@ class Runner:
                 self.emit('log', msg('core.engine.rate_limited_out'))
                 # The whole queue pauses when anything still waits: a later item, or a
                 # link that enqueue() accepted meanwhile (still in the inbox).
+                # A link withdrawn meanwhile (withdraw, also from the inbox) waits for nothing.
                 with self.queue_lock:
-                    more = bool(self.inbox) or any(entry.state == 'pending' for entry in self.items)
+                    more = any(entry.state == 'pending' for entry in self.inbox + self.items)
                 if more:
                     self._wait(cooldown, index, len(self.items), msg('core.wait.rate_queue'))
                 break
@@ -1860,7 +1923,7 @@ class Runner:
 
     def _skip_present(self, item, effective, command):
         """For a playlist or archive item: keep the engine away from what was already in the output
-        folder as this preset's finished file (final-data-safety-1).  Such a run of 1.6.0 took each
+        folder as this preset's finished file.  Such a run of 1.6.0 took each
         of those files as "already downloaded" and wrote tags, the cover and subtitles into it in
         place.  Returns (effective, command): the command with _present_filters (on the command
         line, or, when they do not fit there, from a config file, _filter_config), or, only when
@@ -1876,7 +1939,7 @@ class Runner:
         if len(subprocess.list2cmdline(filtered)) <= COMMAND_LINE_LIMIT:
             self._filters = words
             return effective, filtered
-        # (1.7.0 fix round 1) Too many files for the command line (a large music folder): the same
+        # (1.7.0) Too many files for the command line (a large music folder): the same
         # filters from a config file in a private run folder, removed after the item
         # (_drop_filter_config; a folder left by a killed run goes with paths.purge_stale).
         try:
@@ -1891,8 +1954,7 @@ class Runner:
                 return effective, filtered
         self._drop_filter_config()
         plain = replace(effective, embed_metadata=False, embed_cover=False, subtitles=False)
-        command = build_command(item.url, plain) if self._work == temp_path(plain) \
-            else build_command(item.url, plain, temp=False)
+        command = self._command_for(item.url, plain, self._work, temp_path(plain))
         self.emit('log', msg('core.engine.present_untagged', count=sum(len(titles) for titles in self._present.values())))
         return plain, command
 
@@ -1923,19 +1985,34 @@ class Runner:
                 self.emit('log', msg('core.engine.archive_info_failed', error=message_of(error)))
                 self.archive_errors.append(str(error))
         if kept and not item.multi and len(files) == first_file:
-            found = kept[0]
-            item.path = found
-            files.append(found)
-            stem = Path(found).stem
-            media_id = stem[stem.rfind(' [') + 2:-1] if stem.endswith(']') and ' [' in stem else ''
-            self.emit('log', msg('core.engine.kept_existing', name=Path(found).name))
-            delivered = {'id': media_id, 'extractor_key': '', 'title': item.title or stem,
-                         'webpage_url': item.url, 'filepath': found, 'index': item.index}
-            proof = self._file_receipt(found, item)
-            if proof is not None:
-                delivered['video'] = proof
-            self.emit('media', delivered)
-            self.emit('file', found)
+            item.path = kept[0]
+            self._deliver_existing(item, kept[0], files, say=True)
+
+    @staticmethod
+    def _command_for(url, options, work, planned):
+        """build_command for an item whose work folder is ``work``; ``planned`` is temp_path(options).
+        temp=False only when the planned work folder is not used: callers that stand in for
+        build_command keep their two-argument form."""
+        return build_command(url, options) if work == planned else build_command(url, options, temp=False)
+
+    def _deliver_existing(self, item, path, files, say=False):
+        """Report a file that was in the output folder before the item as the item's file, as it is
+        (a single link's own finished file the engine was stopped from changing, _kept; an archived
+        single link that delivered nothing new, _present_done): a media event built from its name and
+        a file event.  ``say``: the kept_existing log line comes first (the engine's own line was not
+        intercepted for it)."""
+        files.append(path)
+        stem = Path(path).stem
+        media_id = stem[stem.rfind(' [') + 2:-1] if stem.endswith(']') and ' [' in stem else ''
+        if say:
+            self.emit('log', msg('core.engine.kept_existing', name=Path(path).name))
+        delivered = {'id': media_id, 'extractor_key': '', 'title': item.title or stem,
+                     'webpage_url': item.url, 'filepath': path, 'index': item.index}
+        proof = self._file_receipt(path, item)
+        if proof is not None:
+            delivered['video'] = proof
+        self.emit('media', delivered)
+        self.emit('file', path)
 
     @staticmethod
     def _finished_here(item, files, first_file) -> bool:
@@ -1967,7 +2044,7 @@ class Runner:
         One worker thread; the only place that emits.  Always ends with a done event.
         """
         files = []
-        bot_checks = 0
+        self._bot_checks = 0
         self.archive = None
         self.archive_errors = []
         self._archives = {}
@@ -1975,271 +2052,24 @@ class Runner:
         self._current = None
         self._cleaned = set()
         try:
-            merged = []
-            with self.queue_lock:
-                self.opened = False
-                self.items, self.inbox = [], []
-                self.closed = False
-                self.blocked = False
-                self.base_options = options
-                seen = set()
-                for url in urls:
-                    item = QueueItem(len(self.items) + 1, url, (overrides or {}).get(url, options), self.origins.get(url))
-                    if item.signature() in seen:
-                        merged.append(url)
-                        continue
-                    seen.add(item.signature())
-                    self.items.append(item)
-                self.opened = True
-            for url in merged:
-                self.emit('log', msg('core.engine.duplicate_merged', url=url))
+            self._open_queue(urls, options, overrides)
             while (item := self._next()) is not None:
-                index = item.index
-                self.last_error, self.stale, self.subs_failed, self._renamed = '', False, False, {}
-                self._work, self._existing = None, set()
-                self._covers, self._cover_folders = [], set()
-                self._kept = None
-                self._source, self._keep_source, self._at_download = None, False, False
-                self._video_stems = set()
-                self._video_sources = set()
-                self._keep_early = False
-                self._drop_filter_config()      # (an earlier item that ended before its own clean-up)
-                self._rate_attempt, self._media_ids, self._present, self._filters = 0, [], {}, []
-                # A YouTube bot check earlier in this run: the other YouTube links are not sent
-                # to the refused address; they stay in the unfinished list.
-                if self.blocked and urltools.is_youtube(item.url):
-                    item.state = 'blocked'
-                    item.reason = explain_error('', bot_check=True)
-                    self._item_done(item, cancelled=False, success=False, bot_check=True, skipped='bot_check')
+                self._reset_item()
+                if self._settled_before_run(item):
                     continue
-                # Already on disk in this format (never for a link that stands for several files).
-                if item.options.skip_downloaded and not item.options.force_download and not item.multi \
-                        and self.library and not item.options.archive_root:
-                    row = None
-                    try:
-                        # (1.7.0 fix round 1) Another program's lock does not hold the start for the
-                        # worker timeout: after FIND_TIMEOUT the item is downloaded as usual.
-                        from library import FIND_TIMEOUT, worker_wait
-                        with worker_wait(FIND_TIMEOUT):
-                            row = self.library.find_download([item.key], item.format)
-                    except Exception as error:
-                        self.emit('log', msg('core.engine.record_unreadable', error=message_of(error)))
-                    if _history_matches(row, item, self.cancelled):
-                        item.state = 'skipped'
-                        item.title, item.path = str(row.get('title') or ''), str(row.get('path') or '')
-                        self._item_done(item, cancelled=False, success=False, bot_check=False, skipped='downloaded')
-                        continue
-                self.emit('item', {'index': index, 'total': len(self.items), 'url': item.url, 'key': item.key,
+                self.emit('item', {'index': item.index, 'total': len(self.items), 'url': item.url, 'key': item.key,
                                    'format': item.format, 'origin': item.origin, 'multi': item.multi})
                 first_file = len(files)
-                # Spacing between downloads, measured from the end of the last successful one (also
-                # that of an earlier job).  Inside one playlist the engine itself waits.
-                if item.options.batch_safe and not item.options.playlist and Runner.last_media_end is not None:
-                    gap = random.uniform(*PACE_SECONDS) - (time.monotonic() - Runner.last_media_end)
-                    if gap > 0:
-                        self.wait_kind = 'interval'
-                        try:
-                            waited = self._wait(gap, index, len(self.items), msg('core.wait.pace'))
-                        finally:
-                            self.wait_kind = 'rate_limit'
-                        if not waited:
-                            item.state = 'stopped'
-                            self._item_done(item, cancelled=True, success=False)
-                            break
-                # Destination, archive and command.  What goes wrong here fails this link only.
-                try:
-                    archive = None
-                    if item.options.archive_root:
-                        archive = self._archives.get(item.options.archive_root)
-                        if archive is None:
-                            from library import Archive, Library
-                            archive = self._archives[item.options.archive_root] = _SafeArchive(Archive(
-                                item.options.archive_root, self.library or Library(),
-                                log=lambda text: self.emit('log', text)))
-                    self.archive, self.archive_folder = archive, None
-                    effective = item.options
-                    if archive:
-                        context = dict(item.options.archive_contexts.get(item.url) or {})
-                        if context.get('job_id'):
-                            try:
-                                record = self.archive.library.job(context['job_id'])
-                                context['page'] = next((p for p in record['pages'] if p['url'] == context['page_url']), None)
-                            except ValueError:
-                                self.emit('log', msg('core.engine.no_collect_history'))
-                        self.archive_folder = self.archive.prepare(item.url, context)
-                        effective = replace(item.options, output=self.archive_folder / '媒体')
-                    else:
-                        item.options.output.mkdir(parents=True, exist_ok=True)
-                    # What is in the output folder before the engine starts: a file found there is
-                    # never renamed or changed (_intercept).
-                    existing = _listing(effective.output)
-                    work = planned = temp_path(effective)
-                    scope = naming.video_scope(item.preset, effective.resolution)
-                    if work is not None and not item.multi and _old_partials(existing, item.url, scope):
-                        # An unfinished download of this link that was written straight into the
-                        # output folder (1.5.1, the title_id style): without -P temp: the engine
-                        # resumes it there instead of starting again and leaving it behind.
-                        work = None
-                        self.emit('log', msg('core.engine.resume_partial'))
-                    elif work is not None:
-                        try:
-                            paths.own_dir(work)               # created here, so that it carries the app's marker
-                        except OSError:
-                            work = None                       # cannot be created: download without it
-                    if work is None and effective.embed_cover and getattr(item.preset, 'cover', False):
-                        # Without a work folder the engine writes the cover beside the media, where it
-                        # would take, embed and delete a picture of the owner's with the work name.
-                        pictures = _owner_pictures(existing, item.url, item.multi)
-                        if pictures:
-                            effective = replace(effective, embed_cover=False)
-                            self.emit('log', msg('core.engine.picture_exists', name=_shown_name(pictures[0])))
-                    # (temp=False only when the planned work folder is not used: callers that stand
-                    # in for build_command keep their two-argument form.)
-                    command = build_command(item.url, effective) if work == planned \
-                        else build_command(item.url, effective, temp=False)
-                    if work is not None and _normal(work) != _normal(paths.work_dir()) and _normal(work) not in self._cleaned:
-                        # The state folder's work folder is cleaned at program start (paths.purge_stale).
-                        self._cleaned.add(_normal(work))
-                        clean_app_work(work)
-                    self._work = work
-                    if item.multi or item.options.archive_root:
-                        # (final-data-safety-1) What is already there is skipped, never post-processed again.
-                        effective, command = self._skip_present(item, effective, command)
-                except (ValueError, OSError, KeyError, TypeError, sqlite3.Error) as error:
-                    self.emit('log', msg('core.engine.cannot_start_link', error=message_of(error)))
-                    item.state = 'failed'
-                    item.error = cut(_masked(message_of(error), item.options), 200)
-                    self._item_done(item, cancelled=False, success=False, bot_check=False)
+                if not self._paced(item):
+                    break
+                prepared = self._prepare(item)
+                if prepared is None:
                     continue
-                item.ran = True
-                self._existing = existing
-                if not item.multi and not item.options.archive_root and _other_formats(existing, item.url, item.preset):
-                    # (final-regression-gate-1) An older file of this link in another format is in
-                    # the output folder: the engine would convert it and delete it at once, faster
-                    # than it can be stopped after its "already downloaded" line.  -k from the start.
-                    command = _keeping_source(command)
-                    self._keep_source = self._keep_early = True
-                self._cover_folders = {_normal(folder) for folder in (effective.output, work) if folder is not None}
-                self._current = item
-                self.bot_check = False
-                # The 429 loop (moved verbatim into _cooled in 1.7.0, so that the reruns below use it too).
-                result, start_failed = self._cooled(command, index, files)
-                if self._source is not None and self._kept is None and not self._keep_early \
-                        and not start_failed and not self.cancelled.is_set():
-                    # The engine reported another format of this link that was there before the
-                    # item (the source of a conversion) and was stopped before it could convert
-                    # and delete it: once more with -k, so that it converts and leaves that file.
-                    self.emit('log', _source_line(Path(self._source).name))
-                    self._keep_source, self._at_download = True, False
-                    self.last_error, self.stale, self.subs_failed = '', False, False
-                    # (c3-retry-ratelimit) Through the same 429 cooldown as the main run.
-                    again, start_failed = self._cooled(_keeping_source(command), index, files)
-                    if again is not None or not start_failed:
-                        result = again
-                if self._kept is not None:
-                    # The engine reported a file that was there before this item and was stopped
-                    # before it could change it: the item is done with that file, as it is.
-                    result = 0
-                    kept = self._kept
-                    item.path = kept
-                    self._discard_cover(kept)
-                    if kept not in files:
-                        files.append(kept)
-                        stem = Path(kept).stem
-                        media_id = stem[stem.rfind(' [') + 2:-1] if stem.endswith(']') and ' [' in stem else ''
-                        delivered = {'id': media_id, 'extractor_key': '', 'title': item.title or stem,
-                                     'webpage_url': item.url, 'filepath': kept, 'index': index}
-                        proof = self._file_receipt(kept, item)
-                        if proof is not None:
-                            delivered['video'] = proof
-                        self.emit('media', delivered)
-                        self.emit('file', kept)
-                # A subtitle that cannot be fetched must not cost the video: once more without it.
-                if (result not in (None, 0) and self.subs_failed and item.options.subtitles
-                        and not self.engine_error and not self.cancelled.is_set()):
-                    self.emit('log', msg('core.engine.subtitles_dropped'))
-                    self.last_error, self.subs_failed = '', False
-                    try:
-                        rerun = replace(effective, subtitles=False)
-                        command = build_command(item.url, rerun) if self._work == temp_path(rerun) \
-                            else build_command(item.url, rerun, temp=False)
-                        if self._keep_source:
-                            command = _keeping_source(command)     # the older file still stays
-                        if self._filters:
-                            command = _with_filters(command, self._filters)   # what is there stays skipped
-                    except (ValueError, OSError) as error:
-                        self.emit('log', msg('core.engine.cannot_start_link', error=message_of(error)))
-                        self.last_error = message_of(error)
-                    else:
-                        # (c3-retry-ratelimit) Through the same 429 cooldown as the main run.
-                        again, start_failed = self._cooled(command, index, files)
-                        if again is not None or not start_failed:
-                            result = again
-                if self._keep_early and self._source is None and result == 0:
-                    # The engine downloaded afresh instead of converting the older file (its title
-                    # changed, or the id only looked alike): -k kept the new download's source.
-                    self._discard_kept(item, effective.output, files)
-                if self._keep_source and item.options.subtitles:
-                    # (rv-findings-2-2) -k also kept the subtitle file the engine embedded.  (1.7.0 fix
-                    # round 2, v-core-2-c3-stop-after-delivery-leaves-vtt) Whatever the outcome: after
-                    # a Stop or a failure the file would be there before the retry (self._existing),
-                    # which with -k would never remove it; the retry fetches the subtitles again.
-                    self._discard_subtitles(item, effective.output)
-                if (self._keep_source or getattr(item.preset, 'kind', None) == 'video') \
-                        and (result != 0 or self.cancelled.is_set()) \
-                        and not self._finished_here(item, files, first_file):
-                    # (1.7.0, v-core-3-c3-stop-leaves-temp-mkv) Stopped or failed while converting the
-                    # older file in place, or processing a new scoped video: a half-made file would
-                    # pass for finished on the next run.
-                    self._discard_unfinished(item, files, effective.output)
-                # (same finding) Whatever the outcome: ffmpeg's '<work name>.temp.mkv' and the like.
-                self._discard_intermediates(item, effective.output)
-                if result == 0 and not self.cancelled.is_set():
-                    self._present_done(item, effective, files, first_file)
-                self._current = None
-                self._discard_covers()
-                self._drop_filter_config()
-                if result == 0:
-                    Runner.last_media_end = time.monotonic()
-                item.error = cut(_masked(self.last_error, item.options), 200) if result != 0 else ''
-                if self.cancelled.is_set():
-                    if self._finished_here(item, files, first_file):
-                        # Stop came after the engine had delivered the file (moved, renamed and
-                        # reported): the item is done; only the rest of the queue stops.
-                        if result != 0:
-                            Runner.last_media_end = time.monotonic()
-                        if item.path and os.path.isfile(item.path) and item.path not in files:
-                            # Stopped between the media line and the file line: the file line is
-                            # not read any more, but the file is there.
-                            files.append(item.path)
-                            self.emit('file', item.path)
-                        item.state, item.error, item.reason = 'done', '', ''
-                        self._item_done(item, len(files) - first_file, cancelled=False, success=True, bot_check=False)
-                    else:
-                        item.state = 'stopped'
-                        self._item_done(item, len(files) - first_file, cancelled=True, success=False)
+                effective, command = prepared
+                result, start_failed = self._run_item(item, effective, command, files)
+                self._clean_item(item, effective, files, first_file, result)
+                if self._settle(item, result, start_failed, files, first_file):
                     break
-                if self.engine_error:
-                    if not start_failed:
-                        self.emit('log', msg('core.engine.incompatible'))
-                    item.state = 'unstarted'
-                    item.reason = ENGINE_ERROR_REASON
-                    self._item_done(item, len(files) - first_file, cancelled=False, success=False, bot_check=False)
-                    break
-                if result == 0:
-                    item.state = 'done'
-                else:
-                    item.state = 'failed'
-                    if self.bot_check:
-                        bot_checks += 1
-                        if urltools.is_youtube(item.url):
-                            self.blocked = True
-                            item.state = 'blocked'
-                        self.emit('log', BOT_CHECK_STALE_HINT if item.options.cookies.strip() else BOT_CHECK_HINT)
-                    item.reason = explain_error(item.error, result, bot_check=self.bot_check, stale=self.stale)
-                    self.emit('log', msg('core.engine.item_unfinished', code=result))
-                self._item_done(item, len(files) - first_file, cancelled=False, success=result == 0,
-                                bot_check=result != 0 and self.bot_check)
         except Exception as error:
             applog.get('engine').exception('download queue aborted')
             # As in 1.5.1: the link that was running counts as failed and gets no item_done.
@@ -2250,58 +2080,340 @@ class Runner:
                     item.reason = explain_error(item.error)
             self.emit('log', msg('core.engine.error', error=message_of(error)))
         finally:
-            self._current = None
-            # Close the queue (also on the paths that do not end in _next()) and take in what
-            # enqueue() accepted meanwhile: those links must appear in an event and in the list.
-            with self.queue_lock:
-                self.closed = True
-                moved = self.inbox[:]
-                self.items += moved
-                self.inbox.clear()
-                total = len(self.items)
-            if moved:
-                try:
-                    self.emit('queued', self._queued(moved, total))
-                except Exception:
-                    applog.get('engine').exception('queued event failed')
-            cancelled = self.cancelled.is_set()
-            for item in self.items:
-                if item.state == 'active':
-                    item.state = 'stopped' if cancelled else 'unstarted' if self.engine_error else 'failed'
-                elif item.state == 'pending':
-                    item.state = 'unstarted'
-            # The unfinished list: what finished leaves it, what did not is stored (unfinished.merge).
-            results = [{'url': item.url, 'key': item.key, 'format': item.format, 'options': _entry_options(item.options),
-                        'outcome': item.state, 'error': item.error, 'title': item.title,
-                         'referer': item.options.referers.get(item.url, ''), 'media_keys': list(item.media_keys),
-                         'retry': item.retry}
-                       for item in self.items]
-            stored, failed_path = 0, None
+            self._close_queue(files)
+
+    def _open_queue(self, urls, options, overrides):
+        """Step 1 of download(): the run's items (a link given twice in one format runs once)."""
+        merged = []
+        with self.queue_lock:
+            self.opened = False
+            self.items, self.inbox = [], []
+            self.closed = False
+            self.blocked = False
+            self.base_options = options
+            kept, merged = queue_links(urls, options, overrides)
+            for url in kept:
+                self.items.append(QueueItem(len(self.items) + 1, url, (overrides or {}).get(url, options),
+                                            self.origins.get(url)))
+            self.opened = True
+        for url in merged:
+            self.emit('log', msg('core.engine.duplicate_merged', url=url))
+
+    def _settled_before_run(self, item) -> bool:
+        """Step 3: an item that ends without the engine (its item_done is emitted here): a YouTube
+        link after a bot check in this run, or a link already downloaded in this format.  True
+        when it ended."""
+        # A YouTube bot check earlier in this run: the other YouTube links are not sent
+        # to the refused address; they stay in the unfinished list.
+        if self.blocked and urltools.is_youtube(item.url):
+            item.state = 'blocked'
+            item.reason = explain_error('', bot_check=True)
+            self._item_done(item, cancelled=False, success=False, bot_check=True, skipped='bot_check')
+            return True
+        # Already on disk in this format (never for a link that stands for several files).
+        if item.options.skip_downloaded and not item.options.force_download and not item.multi \
+                and self.library and not item.options.archive_root:
+            row = None
             try:
-                with unfinished.LOCK:
-                    entries = unfinished.merge(unfinished.load_for_merge(lambda text: self.emit('log', text)), results)
-                    path = unfinished.save(entries)
-                stored = len(entries)
-                failed_path = str(path) if entries else None
-            except Exception as error:   # whatever goes wrong here, done must still be the last event
-                if not isinstance(error, OSError):
-                    applog.get('engine').exception('the unfinished list could not be saved')
-                self.emit('log', msg('core.engine.unfinished_not_saved', error=message_of(error)))
-            failed_items = [item for item in self.items if item.state == 'failed' or (item.state == 'blocked' and item.ran)]
-            effective = unfinished.effective_results(results)
-            finished = {(item['key'], item['format']) for item in effective if item['outcome'] in ('done', 'skipped')}
-            self.emit('done', {'success': sum(item.state == 'done' for item in self.items),
-                               'failed': len(failed_items), 'files': files,
-                               'cancelled': cancelled,
-                               'failed_urls': list(dict.fromkeys(item.url for item in failed_items)),
-                               'pending_urls': list(dict.fromkeys(item['url'] for item in effective
-                                                                  if (item['key'], item['format']) not in finished)),
-                               'failed_path': failed_path,
-                               'archive_errors': self.archive_errors, 'bot_check': bot_checks > 0,
-                               'total': len(self.items),
-                               'skipped': sum(item.state == 'skipped' for item in self.items),
-                               'blocked': 'bot_check' if self.blocked else '',
-                               'unfinished': stored, 'engine_error': self.engine_error})
+                # (1.7.0) Another program's lock does not hold the start for the
+                # worker timeout: after FIND_TIMEOUT the item is downloaded as usual.
+                from library import FIND_TIMEOUT, worker_wait
+                with worker_wait(FIND_TIMEOUT):
+                    row = self.library.find_download([item.key], item.format)
+            except Exception as error:
+                self.emit('log', msg('core.engine.record_unreadable', error=message_of(error)))
+            if _history_matches(row, item, self.cancelled):
+                item.state = 'skipped'
+                item.title, item.path = str(row.get('title') or ''), str(row.get('path') or '')
+                self._item_done(item, cancelled=False, success=False, bot_check=False, skipped='downloaded')
+                return True
+        return False
+
+    def _paced(self, item) -> bool:
+        """Step 4: spacing between downloads, measured from the end of the last successful one (also
+        that of an earlier job).  Inside one playlist the engine itself waits.  False when Stop
+        ended the wait (the item's item_done is emitted here)."""
+        if item.options.batch_safe and not item.options.playlist and Runner.last_media_end is not None:
+            gap = random.uniform(*PACE_SECONDS) - (time.monotonic() - Runner.last_media_end)
+            if gap > 0:
+                self.wait_kind = 'interval'
+                try:
+                    waited = self._wait(gap, item.index, len(self.items), msg('core.wait.pace'))
+                finally:
+                    self.wait_kind = 'rate_limit'
+                if not waited:
+                    item.state = 'stopped'
+                    self._item_done(item, cancelled=True, success=False)
+                    return False
+        return True
+
+    def _destination(self, item):
+        """The item's options with its output folder: the archive folder of an archive item (its
+        archive is opened once per run), else the chosen folder, created.  Sets self.archive and
+        self.archive_folder."""
+        archive = None
+        if item.options.archive_root:
+            archive = self._archives.get(item.options.archive_root)
+            if archive is None:
+                from library import Archive, Library
+                archive = self._archives[item.options.archive_root] = _SafeArchive(Archive(
+                    item.options.archive_root, self.library or Library(),
+                    log=lambda text: self.emit('log', text)))
+        self.archive, self.archive_folder = archive, None
+        effective = item.options
+        if archive:
+            context = dict(item.options.archive_contexts.get(item.url) or {})
+            if context.get('job_id'):
+                try:
+                    record = self.archive.library.job(context['job_id'])
+                    context['page'] = next((p for p in record['pages'] if p['url'] == context['page_url']), None)
+                except ValueError:
+                    self.emit('log', msg('core.engine.no_collect_history'))
+            self.archive_folder = self.archive.prepare(item.url, context)
+            effective = replace(item.options, output=self.archive_folder / '媒体')
+        else:
+            item.options.output.mkdir(parents=True, exist_ok=True)
+        return effective
+
+    def _prepare(self, item):
+        """Step 5: destination, work folder and command; returns (effective options, command).  What
+        goes wrong here fails this link only: its item_done is emitted and None returned."""
+        try:
+            effective = self._destination(item)
+            # What is in the output folder before the engine starts: a file found there is
+            # never renamed or changed (_intercept).
+            existing = _listing(effective.output)
+            work = planned = temp_path(effective)
+            scope = naming.video_scope(item.preset, effective.resolution)
+            if work is not None and not item.multi and _old_partials(existing, item.url, scope):
+                # An unfinished download of this link that was written straight into the
+                # output folder (1.5.1, the title_id style): without -P temp: the engine
+                # resumes it there instead of starting again and leaving it behind.
+                work = None
+                self.emit('log', msg('core.engine.resume_partial'))
+            elif work is not None:
+                try:
+                    paths.own_dir(work)               # created here, so that it carries the app's marker
+                except OSError:
+                    work = None                       # cannot be created: download without it
+            if work is None and effective.embed_cover and getattr(item.preset, 'cover', False):
+                # Without a work folder the engine writes the cover beside the media, where it
+                # would take, embed and delete a picture of the owner's with the work name.
+                pictures = _owner_pictures(existing, item.url, item.multi)
+                if pictures:
+                    effective = replace(effective, embed_cover=False)
+                    self.emit('log', msg('core.engine.picture_exists', name=_shown_name(pictures[0])))
+            command = self._command_for(item.url, effective, work, planned)
+            if work is not None and _normal(work) != _normal(paths.work_dir()) and _normal(work) not in self._cleaned:
+                # The state folder's work folder is cleaned at program start (paths.purge_stale).
+                self._cleaned.add(_normal(work))
+                clean_app_work(work)
+            self._work = work
+            if item.multi or item.options.archive_root:
+                # What is already there is skipped, never post-processed again.
+                effective, command = self._skip_present(item, effective, command)
+        except (ValueError, OSError, KeyError, TypeError, sqlite3.Error) as error:
+            self.emit('log', msg('core.engine.cannot_start_link', error=message_of(error)))
+            item.state = 'failed'
+            item.error = cut(_masked(message_of(error), item.options), 200)
+            self._item_done(item, cancelled=False, success=False, bot_check=False)
+            return None
+        item.ran = True
+        self._existing = existing
+        if not item.multi and not item.options.archive_root and _other_formats(existing, item.url, item.preset):
+            # An older file of this link in another format is in
+            # the output folder: the engine would convert it and delete it at once, faster
+            # than it can be stopped after its "already downloaded" line.  -k from the start.
+            command = _keeping_source(command)
+            self._keep_source = self._keep_early = True
+        self._cover_folders = {_normal(folder) for folder in (effective.output, work) if folder is not None}
+        self._proxy = effective.proxy.strip()
+        return effective, command
+
+    def _run_item(self, item, effective, command, files):
+        """Step 6: the engine's runs for the item: the main run, once more with -k for an older file
+        of another format, and once more without subtitles when only they failed; an older finished
+        file the engine was stopped from changing is the item's file (_kept).  Returns
+        (result, start_failed) as _cooled does."""
+        self._current = item
+        self.bot_check = False
+        # The 429 loop (moved verbatim into _cooled in 1.7.0, so that the reruns below use it too).
+        result, start_failed = self._cooled(command, item.index, files)
+        if self._source is not None and self._kept is None and not self._keep_early \
+                and not start_failed and not self.cancelled.is_set():
+            # The engine reported another format of this link that was there before the
+            # item (the source of a conversion) and was stopped before it could convert
+            # and delete it: once more with -k, so that it converts and leaves that file.
+            self.emit('log', _source_line(Path(self._source).name))
+            self._keep_source, self._at_download = True, False
+            self.last_error, self.stale, self.subs_failed = '', False, False
+            # Through the same 429 cooldown as the main run.
+            again, start_failed = self._cooled(_keeping_source(command), item.index, files)
+            if again is not None or not start_failed:
+                result = again
+        if self._kept is not None:
+            # The engine reported a file that was there before this item and was stopped
+            # before it could change it: the item is done with that file, as it is.
+            result = 0
+            kept = self._kept
+            item.path = kept
+            self._discard_cover(kept)
+            if kept not in files:
+                self._deliver_existing(item, kept, files)
+        # A subtitle that cannot be fetched must not cost the video: once more without it.
+        if (result not in (None, 0) and self.subs_failed and item.options.subtitles
+                and not self.engine_error and not self.cancelled.is_set()):
+            self.emit('log', msg('core.engine.subtitles_dropped'))
+            self.last_error, self.subs_failed = '', False
+            try:
+                rerun = replace(effective, subtitles=False)
+                command = self._command_for(item.url, rerun, self._work, temp_path(rerun))
+                if self._keep_source:
+                    command = _keeping_source(command)     # the older file still stays
+                if self._filters:
+                    command = _with_filters(command, self._filters)   # what is there stays skipped
+            except (ValueError, OSError) as error:
+                self.emit('log', msg('core.engine.cannot_start_link', error=message_of(error)))
+                self.last_error = message_of(error)
+            else:
+                # Through the same 429 cooldown as the main run.
+                again, start_failed = self._cooled(command, item.index, files)
+                if again is not None or not start_failed:
+                    result = again
+        return result, start_failed
+
+    def _clean_item(self, item, effective, files, first_file, result):
+        """Step 7: what the item's runs left that is not the owner's (files -k kept, subtitles,
+        half-made and intermediate files, covers, the filter config) goes; the files _skip_present
+        kept the engine away from are reported (_present_done)."""
+        if self._keep_early and self._source is None and result == 0:
+            # The engine downloaded afresh instead of converting the older file (its title
+            # changed, or the id only looked alike): -k kept the new download's source.
+            self._discard_kept(item, effective.output, files)
+        if self._keep_source and item.options.subtitles:
+            # -k also kept the subtitle file the engine embedded.  (1.7.0)
+            # Whatever the outcome: after
+            # a Stop or a failure the file would be there before the retry (self._existing),
+            # which with -k would never remove it; the retry fetches the subtitles again.
+            self._discard_subtitles(item, effective.output)
+        if (self._keep_source or getattr(item.preset, 'kind', None) == 'video') \
+                and (result != 0 or self.cancelled.is_set()) \
+                and not self._finished_here(item, files, first_file):
+            # (1.7.0) Stopped or failed while converting the
+            # older file in place, or processing a new scoped video: a half-made file would
+            # pass for finished on the next run.
+            self._discard_unfinished(item, files, effective.output)
+        # (same finding) Whatever the outcome: ffmpeg's '<work name>.temp.mkv' and the like.
+        self._discard_intermediates(item, effective.output)
+        if result == 0 and not self.cancelled.is_set():
+            self._present_done(item, effective, files, first_file)
+        self._current = None
+        self._discard_covers()
+        self._drop_filter_config()
+
+    def _settle(self, item, result, start_failed, files, first_file) -> bool:
+        """Step 8: the item's final state and its item_done.  True when the queue ends here (Stop,
+        or an engine that does not understand its options)."""
+        if result == 0:
+            Runner.last_media_end = time.monotonic()
+        item.error = cut(_masked(self.last_error, item.options), 200) if result != 0 else ''
+        if self.cancelled.is_set():
+            if self._finished_here(item, files, first_file):
+                # Stop came after the engine had delivered the file (moved, renamed and
+                # reported): the item is done; only the rest of the queue stops.
+                if result != 0:
+                    Runner.last_media_end = time.monotonic()
+                if item.path and os.path.isfile(item.path) and item.path not in files:
+                    # Stopped between the media line and the file line: the file line is
+                    # not read any more, but the file is there.
+                    files.append(item.path)
+                    self.emit('file', item.path)
+                item.state, item.error, item.reason = 'done', '', ''
+                self._item_done(item, len(files) - first_file, cancelled=False, success=True, bot_check=False)
+            else:
+                item.state = 'stopped'
+                self._item_done(item, len(files) - first_file, cancelled=True, success=False)
+            return True
+        if self.engine_error:
+            if not start_failed:
+                self.emit('log', msg('core.engine.incompatible'))
+            item.state = 'unstarted'
+            item.reason = ENGINE_ERROR_REASON
+            self._item_done(item, len(files) - first_file, cancelled=False, success=False, bot_check=False)
+            return True
+        if result == 0:
+            item.state = 'done'
+        else:
+            item.state = 'failed'
+            if self.bot_check:
+                self._bot_checks += 1
+                if urltools.is_youtube(item.url):
+                    self.blocked = True
+                    item.state = 'blocked'
+                self.emit('log', BOT_CHECK_STALE_HINT if item.options.cookies.strip() else BOT_CHECK_HINT)
+            item.reason = explain_error(item.error, result, bot_check=self.bot_check, stale=self.stale)
+            self.emit('log', msg('core.engine.item_unfinished', code=result))
+        self._item_done(item, len(files) - first_file, cancelled=False, success=result == 0,
+                        bot_check=result != 0 and self.bot_check)
+        return False
+
+    def _close_queue(self, files):
+        """Step 9 (download's finally): close the queue, take in what enqueue() accepted meanwhile,
+        give every item a final state, save the unfinished list and emit done, the last event."""
+        self._current = None
+        # Close the queue (also on the paths that do not end in _next()) and take in what
+        # enqueue() accepted meanwhile: those links must appear in an event and in the list.
+        with self.queue_lock:
+            self.closed = True
+            moved = self.inbox[:]
+            self.items += moved
+            self.inbox.clear()
+            total = len(self.items)
+        if moved:
+            try:
+                self.emit('queued', self._queued(moved, total))
+            except Exception:
+                applog.get('engine').exception('queued event failed')
+        cancelled = self.cancelled.is_set()
+        for item in self.items:
+            if item.state == 'active':
+                item.state = 'stopped' if cancelled else 'unstarted' if self.engine_error else 'failed'
+            elif item.state == 'pending':
+                item.state = 'unstarted'
+        # The unfinished list: what finished leaves it, what did not is stored (unfinished.merge).  A
+        # withdrawn link is no outcome at all: not stored, not unfinished, and an explicit retry that
+        # was withdrawn does not supersede an earlier outcome of its link (unfinished.effective_results).
+        results = [{'url': item.url, 'key': item.key, 'format': item.format, 'options': _entry_options(item.options),
+                    'outcome': item.state, 'error': item.error, 'title': item.title,
+                    'referer': item.options.referers.get(item.url, ''), 'media_keys': list(item.media_keys),
+                    'retry': item.retry}
+                   for item in self.items if item.state != 'removed']
+        stored, failed_path = 0, None
+        try:
+            with unfinished.LOCK:
+                entries = unfinished.merge(unfinished.load_for_merge(lambda text: self.emit('log', text)), results)
+                path = unfinished.save(entries)
+            stored = len(entries)
+            failed_path = str(path) if entries else None
+        except Exception as error:   # whatever goes wrong here, done must still be the last event
+            if not isinstance(error, OSError):
+                applog.get('engine').exception('the unfinished list could not be saved')
+            self.emit('log', msg('core.engine.unfinished_not_saved', error=message_of(error)))
+        failed_items = [item for item in self.items if item.state == 'failed' or (item.state == 'blocked' and item.ran)]
+        effective = unfinished.effective_results(results)
+        finished = {(item['key'], item['format']) for item in effective if item['outcome'] in ('done', 'skipped')}
+        self.emit('done', {'success': sum(item.state == 'done' for item in self.items),
+                           'failed': len(failed_items), 'files': files,
+                           'cancelled': cancelled,
+                           'failed_urls': list(dict.fromkeys(item.url for item in failed_items)),
+                           'pending_urls': list(dict.fromkeys(item['url'] for item in effective
+                                                              if (item['key'], item['format']) not in finished)),
+                           'failed_path': failed_path,
+                           'archive_errors': self.archive_errors, 'bot_check': self._bot_checks > 0,
+                           'total': len(self.items),
+                           'skipped': sum(item.state == 'skipped' for item in self.items),
+                           'blocked': 'bot_check' if self.blocked else '',
+                           'unfinished': stored, 'engine_error': self.engine_error})
 
 
 def diagnostics():

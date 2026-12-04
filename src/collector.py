@@ -121,7 +121,7 @@ def parse_page(response, requested_url, selector='', captured=()):
     from markdownify import markdownify
 
     base = str(response.url or requested_url)
-    # (1.8.0, C-F08) The page's own title or host name is raw text; the fallback is a message.
+    # (1.8.0) The page's own title or host name is raw text; the fallback is a message.
     title = raw((' '.join(response.css('title::text').getall()).strip() or urlsplit(base).hostname or '')[:300]) \
         or msg('value.page_title.fallback')
     base_tag = response.css('base::attr(href)').get()
@@ -139,7 +139,7 @@ def parse_page(response, requested_url, selector='', captured=()):
         if not url:
             return
         kind = link_kind(url, media)
-        # (1.8.0, C-F08 / C-H-10) A label from the page is raw text; without one the link takes the
+        # (1.8.0) A label from the page is raw text; without one the link takes the
         # page title (the same object); an app-made label (a message) is kept as it is.
         item = {'url': url, 'title': label if isinstance(label, messages.Message)
                 else raw(re.sub(r'\s+', ' ', label).strip()[:200]) or title,
@@ -251,7 +251,7 @@ def collect(options, emit):
                     time.sleep(1)
             except Exception as error:
                 # Credentials in a proxy URL must not appear in logs or IPC errors (masked before
-                # anything is emitted or stored, P8; the message keeps its key, C-F15).
+                # anything is emitted or stored; the message keeps its key).
                 message = cut(masked(message_of(error), [(options.proxy, PROXY_TOKEN)] if options.proxy else []), 900)
                 deferred.append(task)
                 emit('collect_error', message)
@@ -279,8 +279,8 @@ def worker_main(job):
             return cut(masked(message_of(error), [(options.proxy, PROXY_TOKEN)] if options.proxy else []), 900)
 
         def emit(kind, value):
-            # The store gets the in-memory values; the IPC line carries them in the wire form
-            # (MESSAGES.md 2.8), so the window receives the same messages.
+            # The store gets the in-memory values; the IPC line carries them in the wire form,
+            # so the window receives the same messages.
             reason = None
             if store and kind in ('collect_page', 'collect_checkpoint', 'collect_error'):
                 try:
@@ -337,7 +337,7 @@ class CollectionRunner:
         self.job = procutil.JobObject()
 
     def _forward(self, line):
-        """Emit one line of the worker's request.events in the window's process (MESSAGES.md 2.8);
+        """Emit one line of the worker's request.events in the window's process;
         a line that is not an event (bad JSON, a malformed wire object: ValueError) is skipped."""
         try:
             kind, value = json.loads(line)

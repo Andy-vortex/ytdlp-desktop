@@ -307,7 +307,7 @@ GROUPS = {
 
 # 日志行的颜色标记（ui_log.classify 经 i18n.log_tag 读合并后的 i18n.TAGS）：本文件的编号 → 'error' / 'ok'。
 TAGS = {
-    'core.archive.cannot_set_aside': 'error',     # (2.0.0 S4) a file kept aside, or not: shown under Errors too
+    'core.archive.cannot_set_aside': 'error',     # (2.0.0) a file kept aside, or not: shown under Errors too
     'core.archive.kept_aside': 'error',
     'core.engine.cannot_start_engine': 'error',
     'core.engine.cannot_start_link': 'error',

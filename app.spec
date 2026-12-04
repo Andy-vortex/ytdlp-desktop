@@ -10,6 +10,9 @@ for package in ('scrapling', 'browserforge', 'apify_fingerprint_datapoints', 'tl
 hidden = collect_submodules('scrapling', filter=lambda name: not any(p in name for p in ('.cli', '.spiders')))
 hidden += ['PIL.ImageDraw', 'PIL.ImageFont']
 data += [(str(root / 'app.ico'), '.')]
+# (2.0.6) the two manuals, opened from Settings → About; in _internal\docs because install_release.py installs only
+# the exe and _internal
+data += [(str(root / '使用说明.txt'), 'docs'), (str(root / 'Manual.txt'), 'docs')]
 a = Analysis([str(root / 'src' / 'app.py')], pathex=[str(root / 'src')],
              binaries=[], datas=data, hiddenimports=hidden, hookspath=[], hooksconfig={},
              runtime_hooks=[], excludes=[], noarchive=False)

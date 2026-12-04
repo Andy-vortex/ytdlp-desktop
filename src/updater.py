@@ -35,16 +35,16 @@ PROBE_GRACE = 10               # after a probe was killed: how long its output p
 
 INSTALL_RETRY = 3.0            # seconds os.replace is repeated while another program holds a file
 INSTALL_PAUSE = 0.1
-# (1.7.0, c5-updater a) The new engine must first run normally: "--version" ends with exit code 0 and
+# (1.7.0) The new engine must first run normally: "--version" ends with exit code 0 and
 # prints its version (yt-dlp's 2026.10.21 or a nightly's 2026.10.21.123456) as the first line.
 VERSION_LINE = re.compile(r'^\d{4}\.\d{1,2}\.\d{1,2}(?:\.\d+)?$')
-# (1.7.0, c5-updater c) 恢复内置引擎 when the updated engine is still the one in use afterwards.
+# (1.7.0) 恢复内置引擎 when the updated engine is still the one in use afterwards.
 RESTORE_RETRY = 1.0            # seconds a delete is repeated while another program holds the file
 
 _cache = None                  # (key, path): the last engine_path() answer for an updated engine
 _cache_lock = threading.Lock()
 _serial = itertools.count(1)   # makes every run's temp file name unique in this process
-# (1.8.0, C-F43 / C-H-18) engine_version() when the version is unknown: equal to '已内置', so
+# (1.8.0) engine_version() when the version is unknown: equal to '已内置', so
 # `version == engine_version()` and version_newer compare as before; the UI shows it with show().
 BUILTIN = msg('core.update.builtin')
 
@@ -202,7 +202,7 @@ def _remove_updated() -> bool:
     without its exe neither.  Only when both stay, a file another program holds for a moment
     (sharing violation) is tried again, for RESTORE_RETRY seconds in all; a running exe (access
     denied, WinError 5) is not, since it stays held until that program ends.  restore_bundled runs
-    on the window's thread (1.7.0 fix round 1): restoring while a download runs on the updated
+    on the window's thread (1.7.0): restoring while a download runs on the updated
     engine no longer blocks it for a second per file."""
     folder = paths.engines_dir()
     names = ('yt-dlp.json', 'yt-dlp.exe')   # the receipt first
@@ -235,7 +235,7 @@ def restore_bundled() -> bool:
     Returns True when the bundled engine is really the one in use afterwards (an exe that cannot be
     deleted now is out of use once its receipt is gone).  When both stay (held by another program,
     read-only and not changeable), the updated engine is still used: UpdateError(core.update.restore_failed), so
-    that the caller never reports a restore that did not happen (c5-updater c)."""
+    that the caller never reports a restore that did not happen."""
     if not _remove_updated():
         raise UpdateError(msg('core.update.restore_failed'))
     return True
@@ -331,7 +331,7 @@ class EngineUpdater:
             raise UpdateError(msg('core.update.incompatible'))
 
     def _check_start(self, exe):
-        """(1.7.0, c5-updater a) "--version" must end with exit code 0 and print a version as its
+        """(1.7.0) "--version" must end with exit code 0 and print a version as its
         first line; an engine that starts and ends with an error (a damaged or blocked unpacking,
         a crash) is refused with core.update.start_failed before the option check, which cannot tell such an
         engine from a good one (both end without the "no such option" text)."""
@@ -356,11 +356,11 @@ class EngineUpdater:
     def _install(self, temporary, target) -> bool:
         """os.replace(temporary, target), repeated for about INSTALL_RETRY seconds while Windows
         reports a sharing violation (a virus scanner or indexer that briefly holds the new or
-        the old exe; core fix review-state-2).  False when Stop came meanwhile (nothing was
+        the old exe).  False when Stop came meanwhile (nothing was
         changed); OSError when it still fails at the end."""
         deadline = time.monotonic() + INSTALL_RETRY
         while True:
-            # (1.7.0, c5-updater b) Stop wins before every attempt: a Stop during the pause below
+            # (1.7.0) Stop wins before every attempt: a Stop during the pause below
             # is seen before the next os.replace, also when the other program lets go meanwhile.
             if self.cancelled.is_set():
                 return False
@@ -426,7 +426,7 @@ class EngineUpdater:
                         self._progress(received, size)
             except OSError as error:
                 # The download file could not be created or written (disk full, no permission, ...);
-                # network errors were turned into UpdateError above (core fix review-state-3).
+                # network errors were turned into UpdateError above.
                 raise UpdateError(msg('core.update.save_failed', reason=_file_reason(error))) from error
             if checksum.hexdigest() != expected or received != size:
                 raise UpdateError(msg('core.update.bad_hash'))

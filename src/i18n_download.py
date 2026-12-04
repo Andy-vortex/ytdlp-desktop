@@ -36,6 +36,7 @@ TEXTS = {
     'download.clip.found': ('剪贴板：{count} 条链接 · {title}', 'Clipboard links: {count} · {title}'),
     'download.detail.blocked': ('等 YouTube 验证解除后重试', 'Retry after the YouTube check clears'),
     'download.detail.cleared': ('已从未完成移除', 'Removed from Unfinished'),
+    'download.detail.failed_files': ('已保存 {files} 个文件 · {reason}', 'Files saved: {files} · {reason}'),
     'download.detail.fetching': ('正在获取媒体信息', 'Getting media info'),
     'download.detail.files_saved': ('已保存 {files} 个文件', 'Files saved: {files}'),
     'download.detail.kept': ('已保留在未完成', 'Kept in Unfinished'),
@@ -153,6 +154,7 @@ GROUPS = {
         'blocked': 'download.chip.blocked',
         'skipped': 'download.chip.skipped',
         'unfinished': 'common.unfinished',
+        'removed': 'download.chip.cleared',
     },
 }
 

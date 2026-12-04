@@ -1,14 +1,14 @@
-"""Page collection workspace for the existing desktop downloader (mixin CollectionUI; 1.6.0 WP5).
+"""Page collection workspace for the existing desktop downloader (mixin CollectionUI; 1.6.0).
 
-Layout (2.0.0 S4, docs/2.0.0/handoff/S4/collect.md): no cards.  The link box, one row of options whose
+Layout (2.0.0): no cards.  The link box, one row of options whose
 values say what they are, Subscribe and Start (Stop in the same cell while collecting); the results
 toolbar (search, filter, count, Add to downloads, '⋯') above the table, or the empty state; one status
 line below.  Every colour, font and widget comes from ui_theme.  Never import studio here at module level.
 
-(1.7.0) Every shown text through i18n (I18N.md 8); the Tk variables keep their 1.6.0 values
+(1.7.0) Every shown text through i18n; the Tk variables keep their 1.6.0 values
 (collect mode and filter), the link kinds and the stored subscription errors stay canonical Chinese.
 
-(1.8.0, MESSAGES.md 6) The collector's texts and the stored titles arrive as messages (or raw
+(1.8.0) The collector's texts and the stored titles arrive as messages (or raw
 user data) and are shown with messages.show / messages.error_text; no key-prefix list is left.
 """
 from pathlib import Path
@@ -33,7 +33,7 @@ from engine import parse_urls
 from library import is_busy, ui_wait
 from library_ui import LIBRARY_RETRY_MS, cell_width, columns, pin_rows
 
-# (1.7.0 U1) A collection start that met a library locked by another program waits for it.
+# (1.7.0) A collection start that met a library locked by another program waits for it.
 COLLECT_WAIT = 120          # s: then the start is given up (status line and log)
 
 
@@ -41,9 +41,9 @@ def subscription_result(record, cancelled):
     """(pages, successful, error) of a subscription check for Library.finish_subscription, from
     the collection job's record."""
     successful = not cancelled and record['status'] == 'completed'
-    # (1.8.0, C-F39) The last two errors as one clauses message (stored: the 1.7.0 '；' join of the
+    # (1.8.0) The last two errors as one clauses message (stored: the 1.7.0 '；' join of the
     # zh texts), else why the check ended; the library page shows it with messages.show.  (2.0.0) A
-    # stored error is {'error', 'reason'} (S2-DESIGN.md 1.2).
+    # stored error is {'error', 'reason'}.
     errors = [item.get('error') if isinstance(item, dict) else item for item in record['data']['errors'][-2:]]
     error = messages.clauses(errors) or \
         messages.msg('value.subscription.stopped' if cancelled else 'value.subscription.unfinished')
@@ -69,7 +69,7 @@ FILTERS = ('media', 'all')
 WEB_LINK = 'web'
 # Characters percent-encoding may leave as they are, tried from the gentlest set to the strictest:
 # a collected link must reach the download box whole (see queueable_url).  The last set also
-# encodes ':' (final-fix-ui, final-privacy-security-1): a second link inside the path, query or
+# encodes ':': a second link inside the path, query or
 # fragment ('?a=1|https://…', '%7Chttps://…', '/go;https://…') becomes 'https%3A//…', which the
 # box's parser no longer splits off.
 _URL_SAFE = (":/?#@!$&*+,;=%~-._", "/?#@&=%~-._:", "/?#@&=%~-._")
@@ -101,7 +101,7 @@ def queueable_url(url):
 
 class CollectionUI:
     def build_collection_page(self):
-        """(2.0.0 S4, collect.md 2.5) No cards: the link box, the options row (mode, scrolls, pages, CSS scope,
+        """(2.0.0) No cards: the link box, the options row (mode, scrolls, pages, CSS scope,
         Subscribe, Start / Stop in one cell), the privacy line, the results toolbar (search, filter, count,
         Add to downloads, '⋯'), the table or the empty state in one cell, the status line."""
         page = self.page('collect', i18n.t('nav.collect'))
@@ -183,7 +183,7 @@ class CollectionUI:
         self.collect_menu.grid(row=0, column=5, padx=(ui_theme.INLINE, 0))
         bar.grid_remove()
 
-        # (1.7.0, I18N.md 10.1) The Type column shows the link-kind labels: as wide as the widest needs.
+        # (1.7.0) The Type column shows the link-kind labels: as wide as the widest needs.
         kind_width = cell_width(page, [text for _value, text in i18n.choices('link_kind')], 72)
         self.collect_tree = ui_theme.table(page, columns(page, [
             ('kind', i18n.t('table.type'), kind_width, False), ('title', i18n.t('table.title'), 260, True),
@@ -220,7 +220,7 @@ class CollectionUI:
 
     def refresh_collect_note(self, background=None):
         """The line under the options: ``background`` (a subscription name) says why the controls are grey while
-        an automatic subscription check runs (robust-13); otherwise the privacy line of dynamic mode, or nothing."""
+        an automatic subscription check runs; otherwise the privacy line of dynamic mode, or nothing."""
         if background is not None:
             text, color = i18n.t('collect.background', name=background), ui_theme.ACCENT_TEXT
         elif self.collect_mode.get() == MODE_DYNAMIC:
@@ -262,8 +262,8 @@ class CollectionUI:
         ``title`` / ``via``: the new job's title (default: the first start link) and how it was made
         (library.create_job; 'subscription' for a subscription check, whose title may be '').
 
-        Returns False when the history record could not be written (final-fix-ui,
-        final-architecture-2): nothing starts, the results shown stay, and the owner gets a dialog
+        Returns False when the history record could not be written:
+        nothing starts, the results shown stay, and the owner gets a dialog
         and a status line.  A background check re-raises instead: check_subscription logs it and
         backs off."""
         fresh = not job_id
@@ -279,7 +279,7 @@ class CollectionUI:
             if background:
                 raise
             if is_busy(error):
-                # (1.7.0 U1) Another program holds the library: no dialog and no wait.  The collector
+                # (1.7.0) Another program holds the library: no dialog and no wait.  The collector
                 # needs the record before it starts, so the start is tried again by itself
                 # (retry_collection) until the record can be written or COLLECT_WAIT has passed.
                 self.collect_pending = (options, None if fresh else job_id, title, self.active_subscription,
@@ -296,7 +296,7 @@ class CollectionUI:
                 return False
             applog.get('ui').exception('collection history could not be written')
             self.active_subscription = None
-            # (final fix round 2, CR2-3; I18N.md 8.4) A core exception's text in the running language.
+            # A core exception's text in the running language.
             self.append_log(i18n.t('log.collect.not_started', error=messages.error_text(error)))
             self.set_collect_status(i18n.t('collect.status.not_started'), 'warn')
             messagebox.showwarning(i18n.t('dialog.collect.not_started.title'),
@@ -320,7 +320,7 @@ class CollectionUI:
             self.set_busy(True)         # refresh_collect_actions: Stop takes Start's place
             if not background:
                 self.set_collect_status(i18n.t('collect.status.preparing'), 'running')
-            # Activity start (WP4 section C): a token, an emit closure that drops the events of an
+            # Activity start: a token, an emit closure that drops the events of an
             # older activity, and the registered worker thread the watchdog may judge.
             self.run_token += 1
             token = self.run_token
@@ -339,7 +339,7 @@ class CollectionUI:
             raise
 
     def retry_collection(self):
-        """(1.7.0 U1) Try a collection start again that waited for a locked library."""
+        """(1.7.0) Try a collection start again that waited for a locked library."""
         self.collect_retry_after = None
         pending, self.collect_pending = self.collect_pending, None
         if pending is None or self.closing:
@@ -358,7 +358,7 @@ class CollectionUI:
         self.launch_collection(options, job_id, title, via=via)
 
     def _subscription_task(self, job, subscription, cancelled):
-        """The bookkeeping of a subscription check, for the HistoryWriter (1.7.0 U1)."""
+        """The bookkeeping of a subscription check, for the HistoryWriter (1.7.0)."""
         library, events = self.library, self.events
 
         def task():
@@ -371,7 +371,7 @@ class CollectionUI:
         background = getattr(self, 'collection_background', False)
         if kind == 'collect_status':
             if not background:
-                self.set_collect_status(messages.show(value))       # a collector message (MESSAGES.md 6.2)
+                self.set_collect_status(messages.show(value))       # a collector message
         elif kind == 'collect_page' and background:
             # An automatic check: the worker has stored the page; the collect page keeps what it shows.
             self.append_log(i18n.t('log.collect.page', title=messages.show(value['title']),
@@ -394,18 +394,18 @@ class CollectionUI:
                 self.append_log(i18n.t('collect.truncated'))
         elif kind == 'collect_error':
             self.collection_errors += 1
-            shown = messages.show(value)        # a collector message (MESSAGES.md 6.2)
+            shown = messages.show(value)        # a collector message
             self.append_log(i18n.t('log.collect.unfinished', error=shown))
             if not background:
                 # One line, cut by pixels; ui_theme.full_text(collect_status) keeps the whole message.
                 self.set_collect_status(i18n.t('collect.status.partial', error=shown), 'warn')
         elif kind == 'collect_done':
-            # The bookkeeping may fail (a locked or broken history): the window is released anyway (arch-3 a).
+            # The bookkeeping may fail (a locked or broken history): the window is released anyway.
             record = None
             job, subscription = self.collection_job, self.active_subscription
             try:
                 if job:
-                    # (1.7.0 fix round 1) One try: a busy result is handled calmly below.
+                    # (1.7.0) One try: a busy result is handled calmly below.
                     with ui_wait(0):
                         record = self.library.job(job)
                     if subscription:
@@ -413,7 +413,7 @@ class CollectionUI:
                         self.append_log(i18n.t('log.subscription.new', new=new))
             except Exception as error:
                 if is_busy(error):
-                    # (1.7.0 U1) Another program holds the library: the pages are stored already (the
+                    # (1.7.0) Another program holds the library: the pages are stored already (the
                     # collector wrote them); the subscription's bookkeeping is done by the
                     # HistoryWriter once the lock is gone, and the results on screen stay.
                     if job and subscription:
@@ -442,7 +442,7 @@ class CollectionUI:
                     self.append_log(i18n.t('log.collect.load_failed', error=messages.error_text(error)))
             self.collection_selection_changed()
             status = i18n.t('collect.status.stopped') if value['cancelled'] else i18n.t('collect.status.finished')
-            # One style for numbers (polish ui-wording-consistency-4): '3 页', the running status's spacing.
+            # One style for numbers: '3 页', the running status's spacing.
             suffix = i18n.t('collect.status.errors_suffix', errors=self.collection_errors) if self.collection_errors else ''
             if len(self.collected_links) >= MAX_LINKS:
                 suffix += i18n.t('collect.status.limit_suffix', limit=MAX_LINKS)
@@ -457,8 +457,8 @@ class CollectionUI:
         for item in self.collected_links.values():
             if self.collect_filter.get() == FILTERS[0] and item['kind'] == WEB_LINK:
                 continue
-            # (final fix round 2, CR2-1) The search also finds the title as shown (zh: the same text);
-            # (1.8.0, MESSAGES.md 6.1) the stored text through messages.zh, the shown one through show.
+            # The search also finds the title as shown (zh: the same text);
+            # (1.8.0) the stored text through messages.zh, the shown one through show.
             shown_title = messages.show(item['title'])
             if term and term not in (item['url']+' '+messages.zh(item['title'])+' '+shown_title).casefold():
                 continue
@@ -473,10 +473,10 @@ class CollectionUI:
         self.collection_selection_changed()
 
     def refresh_collect_actions(self):
-        """(2.0.0 S4, collect.md 2.6) What follows the busy state and the results: Stop takes Start's place
+        """(2.0.0) What follows the busy state and the results: Stop takes Start's place
         while a collection runs (also an automatic subscription check); with results the toolbar and the table
         replace the empty state, and Add to downloads is the solid button instead of Start (soft).  Called by
-        set_busy, a collected page (handle_collection) and load_collection_record; only a change touches a widget (1.7.0 U6)."""
+        set_busy, a collected page (handle_collection) and load_collection_record; only a change touches a widget (1.7.0)."""
         collecting = bool(self.busy) and self.operation == 'collect'
         rich = bool(self.collected_links or self.collected_pages)
         before = getattr(self, '_collect_stage', (None, None))
@@ -500,7 +500,7 @@ class CollectionUI:
         text = i18n.t('collect.count', shown=len(self.collect_tree.get_children()), total=len(self.collected_links))
         if self.collect_count.cget('text') != text:
             self.collect_count.configure(text=text)
-        # (1.7.0 U6) set_busy calls this method on every busy switch: a control is configured only
+        # (1.7.0) set_busy calls this method on every busy switch: a control is configured only
         # when its text or state changes (each customtkinter redraw can flush the window's layout).
         text = self.add_text(count)
         state = 'normal' if count and self.can_add_collected() else 'disabled'
@@ -520,7 +520,7 @@ class CollectionUI:
 
     # ------------------------------------------------------------ the results' '⋯' and its right-click mirror
     def collect_menu_items(self):
-        """(collect.md 4.2) Built when the menu opens, so every entry is enabled by the state of that moment."""
+        """Built when the menu opens, so every entry is enabled by the state of that moment."""
         tree = self.collect_tree
         picked = len(tree.selection())
         collecting_here = self.busy and self.operation == 'collect' and not getattr(self, 'collection_background', False)
@@ -549,7 +549,7 @@ class CollectionUI:
     def can_add_collected(self):
         """Links may go into the download box when the window is idle, and also while a download
         runs (the download page accepts links then: its button hands them to the running job).
-        Not while a collection or an engine update runs (polish ui-daily-flow-5)."""
+        Not while a collection or an engine update runs."""
         return not self.busy or self.operation == 'download'
 
     def add_collected(self):
@@ -607,7 +607,7 @@ class CollectionUI:
                 markdown = Path(path).suffix.lower() == '.md'
                 parts = []
                 for p in pages:
-                    # (I18N.md 8.8) the labels of the file in the running language; zh: the 1.6.0 bytes
+                    # the labels of the file in the running language; zh: the 1.6.0 bytes
                     note = i18n.t('filetext.truncated_export') if p.get('text_truncated') else ''
                     parts.append(i18n.t('filetext.export_page', heading='# ' if markdown else '',
                                         title=messages.show(p['title']), url=p['url'], note=note,

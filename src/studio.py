@@ -1,4 +1,4 @@
-"""StudioApp: the window shell of YT-DLP下载器 (1.6.0 WP4).
+"""StudioApp: the window shell of YT-DLP下载器 (1.6.0).
 
 The shell owns the window, the sidebar, the shared state, the event loop (poll, handle,
 set_busy, watchdog) and closing; the pages are mixins (DownloadUI, SettingsUI, LogUI,
@@ -41,8 +41,8 @@ MIN_SIZE = (1000, 740)
 # Events handled through self.handlers (kind -> bound method on_<kind>); collect_* go to handle_collection.
 HANDLED_KINDS = ('log', 'item', 'title', 'waiting', 'resuming', 'progress', 'media', 'file', 'queued', 'item_done',
                  'done', 'updated', 'update_error', 'update_done', 'update_status', 'update_progress', 'engine_check',
-                 'library_busy')     # (1.7.0 U1) a worker's history write waits for a locked library
-# Tk variables written to settings.json 400 ms after a change (SPEC 3.2).
+                 'library_busy')     # (1.7.0) a worker's history write waits for a locked library
+# Tk variables written to settings.json 400 ms after a change.
 PERSISTED = ('output', 'mode', 'resolution', 'batch_safe', 'archive_enabled', 'archive_root', 'cookies', 'naming',
              'embed_metadata', 'embed_cover', 'subtitles', 'skip_downloaded', 'notify_done', 'clipboard_hint',
              'check_engine_updates', 'subscription_media_only', 'subscription_first_new', 'subscription_interval')
@@ -102,8 +102,8 @@ def _restores_maximised(window):
 
 def _saved_zoomed(window, stored):
     """The 'zoomed' value save_settings writes.  A minimised (or hidden) window keeps the state
-    it had before, so closing it from the taskbar does not lose the maximised state (core fix
-    review-state-7; a deviation from the literal WP4.md expression ``state() == 'zoomed'``):
+    it had before, so closing it from the taskbar does not lose the maximised state (so not
+    simply ``state() == 'zoomed'``):
     when minimised, Windows is asked whether it comes back maximised; without an answer,
     and for a hidden window, the stored value stays."""
     state = window.state()
@@ -122,7 +122,7 @@ class StudioApp(DownloadUI, SettingsUI, LogUI, LibraryUI, CollectionUI, ctk.CTk)
         ui_theme.enable_dpi_awareness()
         ctk.set_appearance_mode(getattr(arguments, 'appearance', None) or 'light')
         ui_theme.apply_theme()
-        super().__init__(fg_color=ui_theme.SURFACE)      # (2.0.0 S4) one sheet: the pages sit on SURFACE
+        super().__init__(fg_color=ui_theme.SURFACE)      # (2.0.0) one sheet: the pages sit on SURFACE
         applog.setup()
         self.report_callback_exception = self.report_error
         self.logger = applog.get()
@@ -190,7 +190,7 @@ class StudioApp(DownloadUI, SettingsUI, LogUI, LibraryUI, CollectionUI, ctk.CTk)
                      'check_engine_updates', 'subscription_media_only', 'subscription_first_new'):
             value = prefs[name]
             setattr(self, name, tk.BooleanVar(value=value if isinstance(value, bool) else defaults[name]))
-        # (2.0.0 S4) The schedule of a new subscription (settings.SCHEDULES, seconds) and the archive switch and
+        # (2.0.0) The schedule of a new subscription (settings.SCHEDULES, seconds) and the archive switch and
         # folder: every persisted variable is made here.  The default archive folder follows the output folder.
         interval = prefs['subscription_interval']
         self.subscription_interval = tk.IntVar(
@@ -218,7 +218,7 @@ class StudioApp(DownloadUI, SettingsUI, LogUI, LibraryUI, CollectionUI, ctk.CTk)
         self.font = ui_theme.font('body')
         self.small = ui_theme.font('caption')
         self.bold = ui_theme.font('heading')
-        # (2.0.0 S4) the words the shared pieces of ui_theme show themselves (ask_text, path_button, empty_state)
+        # (2.0.0) the words the shared pieces of ui_theme show themselves (ask_text, path_button, empty_state)
         ui_theme.WORDS.update(cancel=i18n.t('common.cancel'), save=i18n.t('common.save'),
                               choose=i18n.t('common.choose_ellipsis'))
         self.build_sidebar()
@@ -251,7 +251,7 @@ class StudioApp(DownloadUI, SettingsUI, LogUI, LibraryUI, CollectionUI, ctk.CTk)
         self.links_changed()
         self.append_log(i18n.t('log.ready', version=messages.show(engine_version())))
         if settings.HELD in self.prefs:
-            # (final-merge, core request 1) settings.load() could not read the file: say why the
+            # settings.load() could not read the file: say why the
             # defaults are shown; save() never writes them over the stored file.
             self.append_log(i18n.t('log.settings_held'))
         try:
@@ -264,7 +264,7 @@ class StudioApp(DownloadUI, SettingsUI, LogUI, LibraryUI, CollectionUI, ctk.CTk)
         self.download_startup()
         self.settings_startup()
         if settings.HELD in self.prefs:
-            # (1.7.0 U4) Once, on the download page as well: the owner sees the defaults and is told
+            # (1.7.0) Once, on the download page as well: the owner sees the defaults and is told
             # why, without a dialog.  The notice stays until 知道了 or another notice takes its place.
             self.show_notice('settings', i18n.t('shell.notice.settings_held'),
                              [(i18n.t('common.got_it'), lambda: self.hide_notice('settings'))])
@@ -309,7 +309,7 @@ class StudioApp(DownloadUI, SettingsUI, LogUI, LibraryUI, CollectionUI, ctk.CTk)
             pass
 
     def build_sidebar(self):
-        """(2.0.0 S4, 00-system 4.1-4.4) The mark and 'YT-DLP', five one-word pages, and at the bottom the
+        """(2.0.0) The mark and 'YT-DLP', five one-word pages, and at the bottom the
         status (a dot and one word) with the 'Update available' link above it while a newer engine is offered."""
         side = self.sidebar = ctk.CTkFrame(self, width=ui_theme.SIDEBAR_W, fg_color=ui_theme.SIDE, corner_radius=0)
         side.grid(row=0, column=0, sticky='ns')
@@ -322,7 +322,7 @@ class StudioApp(DownloadUI, SettingsUI, LogUI, LibraryUI, CollectionUI, ctk.CTk)
                             height=32, corner_radius=ui_theme.RADIUS, fg_color=ui_theme.ACCENT)
         mark.grid(row=0, column=0, padx=(0, 10))
         ui_theme.label(brand, 'YT-DLP', role='brand', text_color=ui_theme.WHITE, anchor='w').grid(row=0, column=1, sticky='w')
-        # One icon column and one text column for the whole sidebar (00-system 4.4): a nav button sits `edge` from
+        # One icon column and one text column for the whole sidebar: a nav button sits `edge` from
         # the side, draws its 16 px icon `inset` further in (a `cell` 18 wide with Tk's label pad, at 200 %), then
         # CTk's `gap`; the update arrow and the status dot take the same cell, so every text starts at one x.
         edge, inset, cell, gap = 12, 10, 18, 6
@@ -393,11 +393,11 @@ class StudioApp(DownloadUI, SettingsUI, LogUI, LibraryUI, CollectionUI, ctk.CTk)
                 options['image'] = images[active]
             button.configure(**options)
         page = self.pages[name]
-        # (final-fix-ui, polish-visual-1) The pages stay gridded on top of each other and the
-        # current one is raised, as in 1.5.1 and INT: un-gridding a page (the polish round's
+        # The pages stay gridded on top of each other and the
+        # current one is raised, as in 1.5.1: un-gridding a page (an earlier change's
         # grid_forget) unmapped every window in it, and mapping the 50 task rows again cost
-        # 250 to 300 ms per switch.  What the polish round wanted from it stays
-        # (ui-wording-consistency-1): the covered pages take no Tab focus (ui_theme.hide_from_focus)
+        # 250 to 300 ms per switch.  What that change wanted from it stays:
+        # the covered pages take no Tab focus (ui_theme.hide_from_focus)
         # and focus_page moves the keyboard focus into the shown page, so Ctrl+V, Enter and
         # typing never reach a hidden field.
         if not page.winfo_manager():
@@ -406,11 +406,11 @@ class StudioApp(DownloadUI, SettingsUI, LogUI, LibraryUI, CollectionUI, ctk.CTk)
         ui_theme.hide_from_focus(self, 'pages', [other for other in self.pages.values() if other is not page])
         self.current_page = name
         if name == 'collect' and hasattr(self, 'collect_urls'):
-            self.collect_urls.set_dimmed(bool(self.busy))   # (1.7.0 U6) the look waits for its page
+            self.collect_urls.set_dimmed(bool(self.busy))   # (1.7.0) the look waits for its page
         self.focus_page(name)
 
     def focus_page(self, name):
-        """(polish, ui-wording-consistency-1) Move the keyboard focus to page ``name``'s natural field
+        """Move the keyboard focus to page ``name``'s natural field
         unless it already is inside that page, so that Ctrl+V, Enter and typing reach the page
         that is shown and never a hidden one."""
         page = self.pages.get(name)
@@ -443,7 +443,7 @@ class StudioApp(DownloadUI, SettingsUI, LogUI, LibraryUI, CollectionUI, ctk.CTk)
             pass
 
     def refresh_shell(self):
-        """The sidebar's status (a dot and one word, 00-system 4.4), then the hooks of the pages that follow
+        """The sidebar's status (a dot and one word), then the hooks of the pages that follow
         the shell state: refresh_foreign_activity, refresh_start and refresh_settings_controls."""
         try:
             if self.busy and self.operation == 'download':
@@ -506,7 +506,7 @@ class StudioApp(DownloadUI, SettingsUI, LogUI, LibraryUI, CollectionUI, ctk.CTk)
             control.configure(state='disabled' if busy else 'normal')
         for control in self.input_controls:
             control.configure(state='disabled' if busy and self.operation != 'download' else 'normal')
-        # (2.0.0 S4, 00-system 4.7) The final shape: every control that also depends on a selection, a content or
+        # (2.0.0) The final shape: every control that also depends on a selection, a content or
         # a mode is set by the hook of its view, which reads self.busy itself.
         self.refresh_failed_button()           # download, tasks: stop, retry unfinished, clear unfinished
         self.on_format()                       # download, input: resolution, subtitles
@@ -657,11 +657,11 @@ class StudioApp(DownloadUI, SettingsUI, LogUI, LibraryUI, CollectionUI, ctk.CTk)
         self.destroy()
 
     def destroy(self):
-        # (1.7.0 U1) History writes that still wait for a locked library are given up (logged).
+        # (1.7.0) History writes that still wait for a locked library are given up (logged).
         try:
             self.library_closing()
         except Exception:
-            pass
+            self.logger.exception('library_closing failed: waiting history writes may be lost unlogged')
         # Pending after() scripts would fire on a destroyed interpreter (or print
         # "invalid command name" under the next root of a test process).
         try:

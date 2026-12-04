@@ -98,6 +98,7 @@ NAVIGATION = {
     'history_more': 'loads more history rows into the table: reads the library, changes nothing',
     'archive_empty.action_button': "the archive empty state's button: opens Settings → Files",
     'subscription_empty.action_button': "the subscriptions empty state's button: opens the collect page",
+    'manual_button': "(2.0.6) Settings → About's manual: opens a file of the package in its own program, changes nothing",
 }
 OPERABLE = (ctk.CTkButton, ctk.CTkEntry, ctk.CTkSwitch, ctk.CTkCheckBox, ctk.CTkOptionMenu, ctk.CTkSegmentedButton,
             ctk.CTkTextbox)
@@ -355,6 +356,7 @@ class BusyMatrixTests(unittest.TestCase):
         wrong = [(self.name_of(app, widget), state(widget), value) for widget, value in wanted.items()
                  if state(widget) != value]
         self.assertEqual(wrong, [], f'{where}: (control, state, expected)')
+        self.assertEqual(state(app.manual_button), 'normal', f'{where}: the manual can be opened at any time (2.0.6)')
         for name in ALWAYS:
             self.assertEqual(state(getattr(app, name)), 'normal', f'{where}: {name} is always usable')
             if rich:        # (final review, honesty 4) with something to act on, each one is also on its view
@@ -366,6 +368,8 @@ class BusyMatrixTests(unittest.TestCase):
         for name, value in self.expected_menus(app, rich, busy, operation).items():
             items = getattr(app, name)(0) if name == 'row_menu_items' else getattr(app, name)()
             self.assertEqual(enabled(items), value, f'{where}: {name}')
+        if rich:
+            self.check_row_states(app, busy, operation)
         # 删除订阅 is grey while that subscription is being checked, whatever else
         if rich:
             row = app.selected_subscription()
@@ -375,6 +379,26 @@ class BusyMatrixTests(unittest.TestCase):
         self.assertIs(app.busy, busy)
         if not busy:
             self.assertIsNone(app.worker)
+
+    def check_row_states(self, app, busy, operation):
+        """(F1) 移除 of a row that has not started is usable while a download runs (Runner.withdraw); of the
+        running row, a withdrawn row and every row while a collection or an update runs it follows the idle
+        state.  播放, 在文件夹中显示, 复制链接, 查看原因, 重试, 移除 of a waiting, active and removed row."""
+        where = f'busy={busy} operation={operation}'
+        idle = not busy
+        withdraw = idle or operation == 'download'
+        base = dict(app.row_model[0], path='', error='', detail='', entry=None, tail=False)
+        expected = {'waiting': [False, False, True, False, False, withdraw],
+                    'active': [False, False, True, False, False, idle],
+                    'removed': [False, False, True, False, False, idle]}
+        saved = list(app.row_model)
+        try:
+            for row_state, flags in expected.items():
+                app.row_model.append(dict(base, index=len(app.row_model), state=row_state))
+                self.assertEqual(enabled(app.row_menu_items(len(app.row_model) - 1)), flags,
+                                 f'{where}: row_menu_items of a {row_state} row')
+        finally:
+            app.row_model[:] = saved
 
     def check_solid_buttons(self, app, rich, busy, operation):
         """At most one shown primary button per view; with results / new items the add button is the solid one."""

@@ -1,4 +1,4 @@
-"""Install the staged program into the app folder, or roll an installation back (1.6.0 WP6 §E).
+"""Install the staged program into the app folder, or roll an installation back (1.6.0).
 
     python -B install_release.py --stage <staged folder> --target <app folder>
                                  [--dry-run] [--shortcut] [--rollback] [--old-version V] [--instance-name NAME]
@@ -899,7 +899,8 @@ def install(stage: Path, target: Path, old_version: str | None, instance_name: s
             raise InstallError(f'无法回滚上次未经自检的安装（{error}）；未开始新的安装。') from None
         say('已回滚上次未经自检的安装。')
     kind = layout_of(target)
-    say(f'当前布局：{kind}；将安装 {version}（{info["files"]} 个文件，{info["size"] / 1e6:.1f} MB）')
+    count, size = installed_totals(info)        # the exe and _internal, not THIRD-PARTY.txt beside the exe
+    say(f'当前布局：{kind}；将安装 {version}（{count} 个文件，{size / 1e6:.1f} MB）')
     if dry_run:
         plan = {'onedir': f'把 {EXE_NAME} 和 {INTERNAL} 移入 {PREVIOUS}\\',
                 'onefile': f'把 {EXE_NAME} 改名为 {APP_NAME}-<版本>备份.exe',

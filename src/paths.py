@@ -42,7 +42,7 @@ STATE_DIR = Path(os.path.abspath(_env('YTDLP_DESKTOP_STATE')
                                  or os.path.join(_env('LOCALAPPDATA') or os.path.expanduser('~'), STATE_NAME)))
 
 RUN_FOLDER = re.compile(r'^run-(\d+)-')
-# What an engine update downloads into: <pid>.<serial> (1.6.0 on; 2.0.0 S2 P4 dropped the fixed name of 1.5.1).
+# What an engine update downloads into: <pid>.<serial> (1.6.0 on; 2.0.0 dropped the fixed name of 1.5.1).
 ENGINE_DOWNLOAD = re.compile(r'^yt-dlp\.download\.(\d+)\.\d+\.exe$')
 # The one age rule of both work folders (STATE\work and APP_DIR\data\work, see clean_work):
 # a resumable partial download, a finished format part of a stopped merge, the original before
@@ -100,6 +100,13 @@ def data_dir() -> Path:
 
 def default_output() -> Path:
     return APP_DIR / '下载文件'
+
+
+def manual_path(language) -> Path:
+    """(2.0.6) The manual of ``language`` ('en': Manual.txt, else 使用说明.txt): in the package's docs folder
+    (app.spec puts both there), beside src when run from source."""
+    name = 'Manual.txt' if language == 'en' else '使用说明.txt'
+    return (RESOURCE_ROOT / 'docs' if getattr(sys, 'frozen', False) else RESOURCE_ROOT) / name
 
 
 def catalog_path() -> Path:
@@ -289,7 +296,7 @@ def purge_stale(alive) -> None:
     app's own (see own_dir), nor below a state folder that is relative or a drive root.
     Links, junctions and other reparse points are skipped at every level (the state
     folder, the four work folders, their entries and everything below a run folder):
-    nothing is ever entered or deleted through one (core fix review-privacy-security-3).
+    nothing is ever entered or deleted through one.
     The work folder is cleaned by clean_work (one age rule with the work folder beside the
     program).  In the state folder itself only the temp files of saves that were killed are
     removed ('settings.json.<pid>.tmp', 'failed-downloads.json.<pid>.tmp' and
@@ -335,7 +342,7 @@ def _purge_temp_files(folder, pattern, alive) -> None:
 def clean_work(folder, now=None) -> int:
     """Remove what stopped downloads left in a work folder of the app; never raises.
 
-    The one age rule of both work folders (final-architecture-1): true strays (WORK_STRAYS:
+    The one age rule of both work folders: true strays (WORK_STRAYS:
     ffmpeg's temporaries, cover pictures) older than WORK_STRAY_AGE, every other plain file
     (a resumable *.part / *.ytdl / *.part-FragN, a finished format part 'Title [id].f137.mp4',
     the original before an audio extraction) older than WORK_MAX_AGE.  Only files directly in
@@ -373,8 +380,8 @@ def purge_engine_downloads(alive) -> None:
     process is gone.  The file
     of an update that is running right now, here or in a second instance, is closed
     between its download and its installation and must not disappear then.  Likewise the
-    temp file of the update receipt, 'yt-dlp.json.<pid>.tmp', when that process is gone
-    (final-data-safety-5).  A linked engines folder or a linked entry is left alone.
+    temp file of the update receipt, 'yt-dlp.json.<pid>.tmp', when that process is gone.
+    A linked engines folder or a linked entry is left alone.
     """
     try:
         if not _purge_allowed() or not _owned(engines_dir()) or not _plain_dir(engines_dir()):

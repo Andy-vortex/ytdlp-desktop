@@ -17,7 +17,7 @@ A Windows desktop app for [yt-dlp](https://github.com/yt-dlp/yt-dlp): paste link
 - **Checks subscriptions** by hand, every 15 minutes, hourly or daily while the app is open. New items stay listed until downloaded or ignored.
 - **One archive.** With Archive downloads on, every item gets its own folder by site and ID: media, page text (TXT and MD), item info and transcripts.
 - **Safe engine updates.** A new yt-dlp comes only from its official GitHub release, must match the release's size and SHA-256, and must run with the options this app uses before it replaces the current one. Restore built-in engine goes back.
-- **Private.** No usage data. The proxy lives for this session only and shows as `[proxy]` in logs. Of a cookies file only the path is saved, and its contents never reach the log. Watch clipboard only offers the links it finds: it never fills the box, starts a download or stores the text. Besides what you start or schedule, the only network request is a daily version check on `api.github.com`; it installs nothing and can be turned off.
+- **Private.** No usage data. The proxy lives for this session only, reaches the engine through its environment rather than its command line, and shows as `[proxy]` in logs. Of a cookies file only the path is saved, and its contents never reach the log. Watch clipboard only offers the links it finds: it never fills the box, starts a download or stores the text. Besides what you start or schedule, the only network request is a daily version check on `api.github.com`; it installs nothing and can be turned off.
 - **Bundled engine.** yt-dlp, FFmpeg and Deno ship with the program, pinned by version and SHA-256 in `vendor.lock.json`.
 
 | Collect | Subscriptions |
@@ -38,7 +38,17 @@ Download `ytdlp-desktop-<version>-win64.zip` from [Releases](https://github.com/
 | Settings, Unfinished list, log | `%LOCALAPPDATA%\YtDlpDesktop` |
 | History, subscriptions, archive index | `%LOCALAPPDATA%\YtDlpDesktop\library.sqlite3`; `data\library.sqlite3` next to the program instead, when that file exists and can be written |
 
-The manual is [使用说明.txt](使用说明.txt) (Chinese).
+The manual is [Manual.txt](Manual.txt); it is also installed with the program and opens from Settings → About → Manual.
+
+Each release also carries `ytdlp-desktop-<version>-win64.release.json`, the record of the release gate: the size and SHA-256 of every file in the zip, the test results, and three fingerprints. The record names no commit (the build runs before the release commit); to check a release against its tag, recompute all three with the functions of the same names in `verification\run_tests.py`: `source_sha256` covers `src\*.py` and `app.spec`; `tests_sha256` covers the test code and data under `verification\` and `vendor\manifest.json`; `build_inputs_sha256` covers the root release scripts and inputs (`build.py`, `install_release.py`, `prepare_vendor.py`, `requirements-build.txt`, `requirements-lock.txt`, `vendor.lock.json`, `app.ico`). `tests_sha256` needs `vendor\manifest.json`, so run `prepare_vendor.py` first; that script runs only on Windows (it uses `msvcrt`), so do the recomputation on Windows.
+
+### What it does not do
+
+- Screen readers cannot use it: the controls are drawn by the toolkit, not native Windows controls.
+- Subtitles: only Chinese and English ones, embedded in the video; no separate subtitle file, no automatically generated subtitles.
+- Playlists: the whole list or the current item only; no range of items.
+- Cookies: only an exported cookies file; it never reads sign-ins from your browser.
+- Folder and file names inside the archive are always Chinese (`媒体`, `转写稿`, `资料信息.json`, `网页正文.txt`); they are part of the data format.
 
 ### Build and test
 
@@ -63,7 +73,7 @@ py -3.11 -m venv .venv
 - `prepare_vendor.py` downloads the pinned yt-dlp, FFmpeg and Deno, and the license texts of the libraries inside the Python runtime and packages, into `vendor\` and stops on any SHA-256 mismatch.
 - `sandbox_app.py` starts the app in a temporary folder, so your settings and data stay untouched.
 - `run_tests.py` runs every test file in its own sandbox. `--quick` is the fast subset with no windows; `-k` picks files by name; `-j N` runs N files at once; `--all` adds the real engine, a local test server and Chrome.
-- `build.py` runs `--all` serially, packages `build\package-<version>\YT-DLP下载器` with `THIRD-PARTY.txt`, tests the packaged exe, writes `build\verify\release-<version>.json` with every file's size and SHA-256, then `build\ytdlp-desktop-<version>-win64.zip` and its `.sha256`. The release gate accepts only serial runs of the current sources and tests.
+- `build.py` runs `--all` serially, packages `build\package-<version>\YT-DLP下载器` with `THIRD-PARTY.txt`, tests the packaged exe, writes `build\verify\release-<version>.json` with every file's size and SHA-256, then `build\ytdlp-desktop-<version>-win64.zip`, its `.sha256` and the public `build\ytdlp-desktop-<version>-win64.release.json` (no local paths, times in UTC). The release gate accepts only serial runs of the current sources and tests.
 - `install_release.py` checks every file against that record, keeps the previous version, self-tests the new one and rolls back if the test fails. Drop `--dry-run` to install.
 
 | Path | Contents |
@@ -97,7 +107,7 @@ Design records of 1.x are in the tag `v1.8.1`.
 - **检查订阅。** 程序打开时可手动、每 15 分钟、每小时或每天检查。新增保留到下载成功或忽略。
 - **统一归档。** 开启“统一归档”后，每个条目按站点和 ID 各占一个文件夹：媒体、正文（TXT 和 MD）、资料信息、转写稿。
 - **引擎更新稳妥。** 新版 yt-dlp 只从官方 GitHub 发布页获取，大小和 SHA-256 必须与发布信息一致，并且能带着本程序使用的选项正常运行，才会替换当前版本。“恢复内置引擎”可退回。
-- **隐私。** 不收集使用数据。代理只在本次运行有效，日志里显示为“[代理]”。cookies 文件只保存路径，文件内容不会进入日志。“识别剪贴板”只提示找到的链接，不自动填入、不开始下载、不保存内容。除了你自己启动或安排的任务，唯一的联网是每天一次向 `api.github.com` 查询版本号；它不安装任何东西，可以关闭。
+- **隐私。** 不收集使用数据。代理只在本次运行有效，经环境变量交给引擎、不出现在引擎的命令行里，日志里显示为“[代理]”。cookies 文件只保存路径，文件内容不会进入日志。“识别剪贴板”只提示找到的链接，不自动填入、不开始下载、不保存内容。除了你自己启动或安排的任务，唯一的联网是每天一次向 `api.github.com` 查询版本号；它不安装任何东西，可以关闭。
 - **自带引擎。** yt-dlp、FFmpeg、Deno 随程序提供，版本和 SHA-256 锁定在 `vendor.lock.json`。
 
 | 采集 | 订阅 |
@@ -118,7 +128,17 @@ Design records of 1.x are in the tag `v1.8.1`.
 | 设置、未完成清单、日志 | `%LOCALAPPDATA%\YtDlpDesktop` |
 | 历史、订阅、归档索引 | `%LOCALAPPDATA%\YtDlpDesktop\library.sqlite3`；程序旁的 `data\library.sqlite3` 已存在且可写时用那个 |
 
-使用说明见 [使用说明.txt](使用说明.txt)。
+使用说明见 [使用说明.txt](使用说明.txt)；它也随程序安装，在程序里从 设置 → 关于 → 使用说明 打开。
+
+每个 Release 另附 `ytdlp-desktop-<版本>-win64.release.json`，即发布门禁的记录：zip 里每个文件的大小和 SHA-256、测试结果和三个指纹。记录里不写提交号（构建在发布提交之前）；要把发布和标签对上，用 `verification\run_tests.py` 里同名的函数重算这三个指纹：`source_sha256` 覆盖 `src\*.py` 和 `app.spec`；`tests_sha256` 覆盖 `verification\` 下的测试代码和数据，以及 `vendor\manifest.json`；`build_inputs_sha256` 覆盖根目录的发布脚本和输入（`build.py`、`install_release.py`、`prepare_vendor.py`、`requirements-build.txt`、`requirements-lock.txt`、`vendor.lock.json`、`app.ico`）。`tests_sha256` 要用到 `vendor\manifest.json`，所以先运行 `prepare_vendor.py`；这个脚本只能在 Windows 上运行（用了 `msvcrt`），所以重算要在 Windows 上做。
+
+### 不做什么
+
+- 读屏软件用不了：界面控件由工具包自己画出，不是 Windows 原生控件。
+- 字幕：只取中文和英文字幕，嵌入视频；不另存字幕文件，不取自动生成的字幕。
+- 播放列表：只能下整个列表或只下当前一条，不能选范围。
+- cookies：只接受导出的 cookies 文件，不读浏览器里的登录数据。
+- 归档里的文件夹名和文件名始终是中文（`媒体`、`转写稿`、`资料信息.json`、`网页正文.txt`），它们是数据格式的一部分。
 
 ### 构建与测试
 
@@ -143,7 +163,7 @@ py -3.11 -m venv .venv
 - `prepare_vendor.py` 按锁定版本把 yt-dlp、FFmpeg、Deno，以及 Python 运行库和各个包里所含库的许可文本下载到 `vendor\`，SHA-256 不符即停止。
 - `sandbox_app.py` 在临时文件夹里启动程序，不碰本机设置和数据。
 - `run_tests.py` 让每个测试文件在自己的沙箱里运行。`--quick` 是不开窗口的快速子集；`-k` 按名字选文件；`-j N` 同时跑 N 个文件；`--all` 另含真实引擎、本地测试服务器和 Chrome。
-- `build.py` 串行运行 `--all`，打包到 `build\package-<版本>\YT-DLP下载器`（附 `THIRD-PARTY.txt`），测试打包后的 exe，写出记录每个文件大小和 SHA-256 的 `build\verify\release-<版本>.json`，再生成 `build\ytdlp-desktop-<版本>-win64.zip` 和它的 `.sha256`。发布门禁只接受对当前源码和测试的串行运行。
+- `build.py` 串行运行 `--all`，打包到 `build\package-<版本>\YT-DLP下载器`（附 `THIRD-PARTY.txt`），测试打包后的 exe，写出记录每个文件大小和 SHA-256 的 `build\verify\release-<版本>.json`，再生成 `build\ytdlp-desktop-<版本>-win64.zip`、它的 `.sha256` 和可公开的 `build\ytdlp-desktop-<版本>-win64.release.json`（没有本机路径，时间都是 UTC）。发布门禁只接受对当前源码和测试的串行运行。
 - `install_release.py` 按这份记录逐个核对文件，保留上一版，安装后自检，失败即回滚。去掉 `--dry-run` 即正式安装。
 
 | 路径 | 内容 |

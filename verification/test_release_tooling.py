@@ -6,6 +6,7 @@ No network: urllib.request.urlopen is replaced by an in-memory fake of GitHub (A
 that fails the test on any other address.  Everything is written below this process's sandbox TEMP.
 """
 import _sandbox  # noqa: F401  (first: the sandbox)
+import base64
 import contextlib
 import datetime
 import hashlib
@@ -15,11 +16,13 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+import urllib.error
 import uuid
 import zipfile
 
@@ -75,13 +78,16 @@ class FakeGitHub:
         self.calls = []
 
     def add(self, url, payload):
-        self.data[url] = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+        """``payload``: bytes, an object served as JSON, or an exception raised for the request (a 404)."""
+        self.data[url] = payload if isinstance(payload, (bytes, BaseException)) else json.dumps(payload).encode()
 
     def __call__(self, request, timeout=None):
         url = request.full_url if hasattr(request, 'full_url') else str(request)
         self.calls.append(url)
         if url not in self.data:
             raise AssertionError('unexpected network access: ' + url)
+        if isinstance(self.data[url], BaseException):
+            raise self.data[url]
 
         class Response(io.BytesIO):
             def __enter__(self):
@@ -91,6 +97,102 @@ class FakeGitHub:
                 return False
 
         return Response(self.data[url])
+
+
+# (2.0.6) prepare_vendor.py --update checks yt-dlp's OpenPGP signature of SHA2-256SUMS.  The fake releases are signed
+# with a small fixed RSA test key, built here in pure Python (RFC 4880 v4 packets; the DigestInfo prefixes are
+# written out here, not taken from prepare_vendor.py).  The real files of yt-dlp 2026.11.23 are in SIGNED.
+SIGNED = ROOT / 'verification' / 'fixture' / 'yt-dlp-2026.11.23'
+TEST_P = int('ea726c8414b85f41780107a902995abe732f9a8f4d66dd384f12539b382025f0b669b2c872852759ca2457fc1fc662d0eb56'
+             'c7af9624215c8653306c1922de0f', 16)
+TEST_Q = int('f12d3912456aeaef3943a2a2361d5c596b010e2a138fea7397ba8bba4fcfa1cf79a60dbe3fe52c82f2d5e8c39d542b08a049'
+             '89da23a81f73f46f72450c81a6d9', 16)
+DIGEST_INFO = {2: ('sha1', bytes.fromhex('3021300906052b0e03021a05000414')),
+               8: ('sha256', bytes.fromhex('3031300d060960864801650304020105000420')),
+               10: ('sha512', bytes.fromhex('3051300d060960864801650304020305000440'))}
+
+
+# The signing time of the test signatures: 2026-12-01 00:00 UTC, on or after the date of every fake yt-dlp tag signed
+# here (the update refuses a signature made before the day before its tag's date).
+SIGNED_AT = 1796083200
+
+
+def pgp_packet(tag: int, body: bytes) -> bytes:
+    return bytes([0xC0 | tag, 255]) + len(body).to_bytes(4, 'big') + body        # new format, 5-octet length
+
+
+def pgp_mpi(value: int) -> bytes:
+    return value.bit_length().to_bytes(2, 'big') + value.to_bytes((value.bit_length() + 7) // 8, 'big')
+
+
+def pgp_subpacket(kind: int, content: bytes) -> bytes:
+    return bytes([len(content) + 1, kind]) + content
+
+
+class TestKey:
+    """A fixed 1024-bit RSA key (``e`` makes a second key with another fingerprint) as OpenPGP v4 packets."""
+
+    def __init__(self, e=65537):
+        self.n, self.e = TEST_P * TEST_Q, e
+        self.d = pow(e, -1, (TEST_P - 1) * (TEST_Q - 1))
+        self.body = b'\x04' + (1700000000).to_bytes(4, 'big') + b'\x01' + pgp_mpi(self.n) + pgp_mpi(e)
+        self.fingerprint = hashlib.sha1(b'\x99' + len(self.body).to_bytes(2, 'big') + self.body).hexdigest().upper()
+
+    def armored(self, *others) -> bytes:
+        data = b''.join(pgp_packet(6, key.body) + pgp_packet(13, b'test key <signing@example.org>')
+                        for key in (self, *others))
+        text = base64.b64encode(data).decode('ascii')
+        return ('-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n' + '\n'.join(text[i:i + 64] for i in range(0, len(text), 64))
+                + '\n=AAAA\n-----END PGP PUBLIC KEY BLOCK-----\n').encode('ascii')
+
+    def sign(self, data: bytes, hash_id=10, issuer=None, created=SIGNED_AT, unhashed_created=None) -> bytes:
+        """A detached v4 signature of the binary document ``data`` (RFC 4880 5.2.4, RSASSA-PKCS1-v1_5).  ``created``:
+        the signed creation time (None: none); ``unhashed_created``: a creation time in the unsigned subpackets."""
+        issuer = issuer or self.fingerprint
+        hashed = pgp_subpacket(33, b'\x04' + bytes.fromhex(issuer))
+        if created is not None:
+            hashed += pgp_subpacket(2, created.to_bytes(4, 'big'))
+        unhashed = pgp_subpacket(16, bytes.fromhex(issuer[-16:]))
+        if unhashed_created is not None:
+            unhashed += pgp_subpacket(2, unhashed_created.to_bytes(4, 'big'))
+        part = bytes([4, 0x00, 1, hash_id]) + len(hashed).to_bytes(2, 'big') + hashed
+        name, prefix = DIGEST_INFO[hash_id]
+        digest = hashlib.new(name, data + part + b'\x04\xff' + len(part).to_bytes(4, 'big')).digest()
+        size = (self.n.bit_length() + 7) // 8
+        encoded = b'\x00\x01' + b'\xff' * (size - len(prefix) - len(digest) - 3) + b'\x00' + prefix + digest
+        value = pow(int.from_bytes(encoded, 'big'), self.d, self.n)
+        return pgp_packet(2, part + len(unhashed).to_bytes(2, 'big') + unhashed + digest[:2] + pgp_mpi(value))
+
+
+def signature_urls(tag: str) -> dict:
+    return {'SHA2-256SUMS': f'https://github.com/yt-dlp/yt-dlp/releases/download/{tag}/SHA2-256SUMS',
+            'SHA2-256SUMS.sig': f'https://github.com/yt-dlp/yt-dlp/releases/download/{tag}/SHA2-256SUMS.sig',
+            'public.key': f'https://raw.githubusercontent.com/yt-dlp/yt-dlp/{tag}/public.key'}
+
+
+def armor_with(armored: bytes, *packets: bytes) -> bytes:
+    """The ASCII-armored key block ``armored`` with ``packets`` appended to its packets (no armor checksum line:
+    prepare_vendor reads none)."""
+    lines = armored.decode('ascii').strip().splitlines()
+    blank = next(index for index, line in enumerate(lines) if not line.strip())
+    body = []
+    for line in lines[blank + 1:]:
+        if line.startswith(('=', '-----END')):
+            break
+        body.append(line.strip())
+    return armor(base64.b64decode(''.join(body)) + b''.join(packets))
+
+
+def armor(data: bytes) -> bytes:
+    """OpenPGP packets as an ASCII-armored public key block (no checksum line)."""
+    text = base64.b64encode(data).decode('ascii')
+    return ('-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n' + '\n'.join(text[i:i + 64] for i in range(0, len(text), 64))
+            + '\n-----END PGP PUBLIC KEY BLOCK-----\n').encode('ascii')
+
+
+def revocation(kind: int) -> bytes:
+    """A v4 signature packet of type ``kind`` with no subpackets and a dummy value: never verified."""
+    return pgp_packet(2, bytes([4, kind, 1, 10]) + b'\x00\x00' + b'\x00\x00' + b'\x00\x00' + pgp_mpi(1))
 
 
 def tool_entry(name, tag, asset, payload, licences=()):
@@ -672,6 +774,14 @@ class RecordLocal(Base):
 
 
 class UpdateLock(Base):
+    def setUp(self):
+        super().setUp()
+        # (2.0.6) the fake releases are signed with the test key, which the update takes for yt-dlp's key here
+        self.key = TestKey()
+        patcher = patch.object(pv, 'YTDLP_SIGNING_KEY', self.key.fingerprint)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def api(self, release: Release, ffmpeg_releases):
         for tool in release.tools[:2]:
             self.fake.add(f'https://api.github.com/repos/{tool["repository"]}/releases/latest', {
@@ -682,6 +792,40 @@ class UpdateLock(Base):
         self.fake.add('https://api.github.com/repos/yt-dlp/FFmpeg-Builds/releases?per_page=100&page=1', ffmpeg_releases)
         self.fake.add('https://api.github.com/repos/yt-dlp/FFmpeg-Builds/releases?per_page=100&page=2', [])
         release.serve(self.fake)
+        self.sign(release.tools[0])
+
+    def sign(self, tool, sums=None, signature=None, key=None):
+        """Serve SHA2-256SUMS (by default listing yt-dlp.exe with its digest), its signature by the test key and
+        public.key for the yt-dlp release of ``tool``; each can be replaced (bytes, or an exception for a 404)."""
+        sums = sums if sums is not None else (f'{"a" * 64}  yt-dlp\n{tool["sha256"]}  yt-dlp.exe\n'
+                                              f'{"b" * 64}  yt-dlp_x86.exe\n').encode('ascii')
+        urls = signature_urls(tool['tag'])
+        self.fake.add(urls['SHA2-256SUMS'], sums)
+        self.fake.add(urls['SHA2-256SUMS.sig'], signature if signature is not None else self.key.sign(sums))
+        self.fake.add(urls['public.key'], key if key is not None else self.key.armored())
+        return urls
+
+    @staticmethod
+    def month_end(release: Release) -> list:
+        return [{'tag_name': release.tools[2]['tag'], 'assets': [
+            {'name': release.ffmpeg_asset, 'digest': 'sha256:' + release.tools[2]['sha256']}]}]
+
+    def refused(self, pattern, **signed):
+        """--update of a new yt-dlp whose signature files are changed as ``signed`` says: it stops with
+        ``pattern``, and the lock is not rewritten."""
+        old = Release()
+        old.write_lock(self.lock)
+        before = self.lock.read_bytes()
+        new = Release(ytdlp_tag='2026.11.30')
+        self.api(new, self.month_end(new))
+        if signed:
+            self.sign(new.tools[0], **signed)
+        with self.assertRaisesRegex(pv.PrepareError, pattern):
+            pv.update_lock(self.lock, self.cache, today=datetime.date(2026, 11, 16))
+        self.assertEqual(self.lock.read_bytes(), before, 'a refused --update rewrote the lock')
+        self.assertFalse([url for url in self.fake.calls if url.startswith('https://raw.githubusercontent.com/')
+                          and not url.endswith('/public.key')], 'licences were fetched before the signature passed')
+        return new
 
     def test_update_picks_newest_releases_and_the_newest_month_end_ffmpeg(self):
         old = Release()
@@ -732,8 +876,12 @@ class UpdateLock(Base):
                          ('2026.11.10', 'v2.9.9', 'autobuild-2026-09-30-18-10'))
         after = {path: path.read_bytes() for path in self.vendor.rglob('*') if path.is_file()}
         self.assertEqual(after, before, '--update changed vendor/')
-        self.assertFalse([url for url in self.fake.calls[calls:] if '/releases/download/' in url],
+        # (2.0.6) of the new release only the signed checksum list and its signature were downloaded
+        signature = signature_urls('2026.11.10')
+        self.assertEqual([url for url in self.fake.calls[calls:] if '/releases/download/' in url],
+                         [signature['SHA2-256SUMS'], signature['SHA2-256SUMS.sig']],
                          'the new release assets were downloaded')
+        self.assertIn(f'SHA2-256SUMS is signed by {self.key.fingerprint}', text)
         self.assertIn('vendor/ was not changed', text)
         self.assertIn('python prepare_vendor.py', text)
         self.assertNotIn('All vendor components ready', text)
@@ -749,6 +897,181 @@ class UpdateLock(Base):
         with self.assertRaisesRegex(pv.PrepareError, 'no SHA-256 digest'):
             pv.update_lock(self.lock, self.cache, today=datetime.date(2026, 11, 16))
         self.assertEqual(self.lock.read_bytes(), before)
+
+    # (2.0.6) the signature of yt-dlp's SHA2-256SUMS: every failure refuses, none can be passed by
+
+    def test_update_refuses_a_release_without_signature(self):
+        missing = urllib.error.HTTPError('https://github.com/', 404, 'Not Found', {}, None)
+        self.refused(r'SHA2-256SUMS\.sig cannot be downloaded \(HTTP Error 404.*was not written', signature=missing)
+
+    def test_update_refuses_a_signature_that_does_not_match(self):
+        other = (f'{"c" * 64}  yt-dlp.exe\n').encode('ascii')
+        self.refused('the signature of SHA2-256SUMS does not verify with the pinned key',
+                     signature=self.key.sign(other))
+
+    def test_update_refuses_when_the_signed_list_names_another_yt_dlp(self):
+        new = Release(ytdlp_tag='2026.11.30')
+        sums = f'{"d" * 64}  yt-dlp.exe\n'.encode('ascii')
+        self.refused(f'SHA2-256SUMS gives yt-dlp.exe the SHA-256 {"d" * 64}, but GitHub\'s digest is '
+                     f'{new.tools[0]["sha256"]}', sums=sums, signature=self.key.sign(sums))
+        sums = f'{"d" * 64}  yt-dlp_x86.exe\n'.encode('ascii')
+        self.refused('has 0 lines for yt-dlp.exe', sums=sums, signature=self.key.sign(sums))
+
+    def test_update_refuses_another_key_or_signer_and_unsupported_signatures(self):
+        other = TestKey(e=257)
+        self.assertNotEqual(other.fingerprint, self.key.fingerprint)
+        sums = f'{Release(ytdlp_tag="2026.11.30").tools[0]["sha256"]}  yt-dlp.exe\n'.encode('ascii')
+        self.refused(f'public.key does not hold the pinned key {self.key.fingerprint} \\(it holds '
+                     f'{other.fingerprint}\\)', key=other.armored())
+        self.refused(f'made by {other.fingerprint}, not by the pinned key', key=self.key.armored(other),
+                     sums=sums, signature=other.sign(sums))
+        self.refused('unsupported signature .*hash algorithm 2', sums=sums, signature=self.key.sign(sums, hash_id=2))
+        self.refused('SHA2-256SUMS.sig: unsupported: the file is not one OpenPGP signature packet',
+                     sums=sums, signature=self.key.sign(sums) * 2)
+        self.refused('public.key cannot be read', key=b'not a key')
+        # SHA-256 is supported as well
+        self.sign(Release(ytdlp_tag='2026.11.30').tools[0], sums=sums, signature=self.key.sign(sums, hash_id=8))
+        pv.update_lock(self.lock, self.cache, today=datetime.date(2026, 11, 16))
+        self.assertEqual(pv.load_lock(self.lock)[0]['tag'], '2026.11.30')
+
+    def test_update_refuses_a_signature_without_a_signed_time_or_older_than_the_tag(self):
+        """(2.0.6) The creation time counts only in the hashed subpackets, and it must not be before the day
+        before the tag's date (2026.11.30: 2026-11-29 00:00 UTC)."""
+        sums = f'{Release(ytdlp_tag="2026.11.30").tools[0]["sha256"]}  yt-dlp.exe\n'.encode('ascii')
+        self.refused('SHA2-256SUMS.sig has no signed creation time, so it cannot be tied to this release.*was not '
+                     'written', sums=sums, signature=self.key.sign(sums, created=None))
+        self.refused('has no signed creation time', sums=sums,
+                     signature=self.key.sign(sums, created=None, unhashed_created=SIGNED_AT))
+        self.refused('SHA2-256SUMS was signed on 2026-11-28 23:59:59 UTC, before 2026-11-29',
+                     sums=sums, signature=self.key.sign(sums, created=1796083200 - 2 * 86400 - 1))
+        self.sign(Release(ytdlp_tag='2026.11.30').tools[0], sums=sums,
+                  signature=self.key.sign(sums, created=1796083200 - 2 * 86400))      # 2026-11-29 00:00 UTC
+        pv.update_lock(self.lock, self.cache, today=datetime.date(2026, 11, 16))
+        self.assertEqual(pv.load_lock(self.lock)[0]['tag'], '2026.11.30')
+
+    def test_update_refuses_a_revoked_key(self):
+        self.refused(f'public.key holds a revocation of the pinned key {self.key.fingerprint}',
+                     key=armor_with(self.key.armored(), revocation(0x20)))
+
+    def test_main_reports_a_refused_signature_and_keeps_the_lock(self):
+        Release().write_lock(self.lock)
+        before = self.lock.read_bytes()
+        new = Release(ytdlp_tag='2026.11.30')
+        self.api(new, self.month_end(new))
+        self.sign(new.tools[0], signature=self.key.sign(b'something else'))
+        code, text = self.main_prepare('--update')
+        self.assertEqual(code, 1, text)
+        self.assertIn('prepare_vendor: FAILED: yt-dlp 2026.11.30: the signature of SHA2-256SUMS does not verify', text)
+        self.assertIn('vendor.lock.json was not written', text)
+        self.assertEqual(self.lock.read_bytes(), before)
+
+
+class UpstreamSignature(Base):
+    """(2.0.6) The real SHA2-256SUMS, SHA2-256SUMS.sig and public.key of yt-dlp 2026.11.23 (fixture SIGNED): the
+    check reads upstream's real format.  SHA2-256SUMS is byte for byte upstream's; the .sig (binary) is stored as
+    base64 text; in public.key only the user ID packet is replaced (it names a person), the key packet and its
+    self-signature are upstream's, so the fingerprint is the real one."""
+
+    PINNED = 'AC0CBBE6848D6A873464AF4E57CF65933B5A7581'
+    YTDLP = '622ed48023cac1daa52a3bf3a6ac38f03514de214b5f0fa069389fd0f6d17e5c'    # GitHub's digest of yt-dlp.exe
+
+    def setUp(self):
+        super().setUp()
+        self.sums = (SIGNED / 'SHA2-256SUMS').read_bytes()
+        self.signature = base64.b64decode((SIGNED / 'SHA2-256SUMS.sig.base64').read_bytes())
+        self.key = (SIGNED / 'public.key').read_bytes()
+        self.found = {'tag': '2026.11.23', 'asset': 'yt-dlp.exe', 'sha256': self.YTDLP}
+
+    def check(self, sums=None, signature=None, key=None):
+        urls = signature_urls(self.found['tag'])
+        self.fake.add(urls['SHA2-256SUMS'], self.sums if sums is None else sums)
+        self.fake.add(urls['SHA2-256SUMS.sig'], self.signature if signature is None else signature)
+        self.fake.add(urls['public.key'], self.key if key is None else key)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            pv.check_ytdlp_signature(self.found, self.cache)
+        return output.getvalue()
+
+    def test_the_fixture_is_upstreams(self):
+        # the SHA-256 GitHub gives for these two assets of the release 2026.11.23
+        self.assertEqual(sha(self.sums), '40cbeef6bd7c0377479fe87e41add10488a511a1001519b7d4ba2ff67fba618c')
+        self.assertEqual(sha(self.signature), 'acffd938a5caae8dbd81881042d8bffd6a3ff340569677a7a818fc6f1de3b447')
+        self.assertEqual(list(pv.pgp_public_keys(self.key.decode('ascii'))), [self.PINNED])
+        self.assertEqual(pv.YTDLP_SIGNING_KEY, self.PINNED)
+
+    def test_the_real_signature_passes(self):
+        text = self.check()
+        self.assertIn(f'yt-dlp 2026.11.23: SHA2-256SUMS is signed by {self.PINNED}', text)
+        facts = pv.pgp_signature(self.signature)
+        self.assertEqual((facts['hash'], facts['issuer_fingerprint'], facts['issuer']),
+                         (10, self.PINNED, self.PINNED[-16:]))                  # SHA-512, by the pinned key
+
+    def test_one_changed_byte_fails(self):
+        at = self.sums.index(self.YTDLP.encode('ascii'))
+        changed = self.sums[:at] + b'7' + self.sums[at + 1:]                     # 622e... -> 722e...
+        self.assertEqual(len(changed), len(self.sums))
+        with self.assertRaisesRegex(pv.PrepareError, 'the signature of SHA2-256SUMS does not verify'):
+            self.check(sums=changed)
+        broken = bytearray(self.signature)
+        broken[-1] ^= 1                                                           # the signature value itself
+        with self.assertRaisesRegex(pv.PrepareError, 'does not verify'):
+            self.check(signature=bytes(broken))
+
+    def test_another_pinned_fingerprint_fails(self):
+        with patch.object(pv, 'YTDLP_SIGNING_KEY', TestKey().fingerprint), \
+                self.assertRaisesRegex(pv.PrepareError, f'does not hold the pinned key .*it holds {self.PINNED}'):
+            self.check()
+
+    def test_a_digest_other_than_the_signed_line_fails(self):
+        self.found['sha256'] = '0' * 64
+        with self.assertRaisesRegex(pv.PrepareError, f'gives yt-dlp.exe the SHA-256 {self.YTDLP}, but GitHub'):
+            self.check()
+
+    def test_the_signature_is_tied_to_the_tags_date(self):
+        """(2.0.6) The real list, signed 2026-11-23 23:49:20 UTC, under a later tag (an older signed list standing
+        for a newer release) fails; under its own tag, a fourth part or the day after it passes."""
+        self.assertEqual(pv.pgp_signature(self.signature)['created'], 1795477760)      # 2026-11-23 23:49:20 UTC
+        for tag in ('2026.11.23', '2026.11.23.1', '2026.11.24'):
+            with self.subTest(tag=tag):
+                self.found['tag'] = tag
+                self.assertIn(f'yt-dlp {tag}: SHA2-256SUMS is signed by', self.check())
+        for tag in ('2026.11.25', '2026.12.01', '2027.1.5.2'):
+            with self.subTest(tag=tag):
+                self.found['tag'] = tag
+                with self.assertRaisesRegex(pv.PrepareError, f'yt-dlp {re.escape(tag)}: SHA2-256SUMS was signed on '
+                                            '2026-11-23 23:49:20 UTC, before .*was not written'):
+                    self.check()
+
+    def test_a_tag_that_is_not_a_date_fails(self):
+        for tag in ('latest', 'v2026.11.23', '2026.13.01', '2026.11', 'nightly-2026.11.23'):
+            with self.subTest(tag=tag):
+                self.found['tag'] = tag
+                with self.assertRaisesRegex(pv.PrepareError, f'yt-dlp {re.escape(tag)}: the tag is not a date '
+                                            r'\(YYYY\.MM\.DD\), so the signature cannot be tied .*was not written'):
+                    self.check()
+
+    def test_a_revoked_key_fails(self):
+        """(2.0.6) A key revocation packet (signature type 0x20) after the pinned key in public.key fails, though
+        the revocation itself is not verified."""
+        with self.assertRaisesRegex(pv.PrepareError, f'public.key holds a revocation of the pinned key {self.PINNED}'
+                                    '.*was not written'):
+            self.check(key=armor_with(self.key, revocation(0x20)))
+        self.assertIn('SHA2-256SUMS is signed by', self.check(key=armor_with(self.key, revocation(0x13))),
+                      'another signature type after the key is no revocation')
+        self.assertIn('SHA2-256SUMS is signed by', self.check(key=armor_with(self.key)), 'the re-armored key itself')
+
+    def test_revocations_are_found_by_presence(self):
+        """(2.0.6) pgp_revoked: 0x20 after a primary key revokes it and its subkeys; 0x28 after a subkey revokes
+        that subkey only; a revocation after another primary key does not touch the first."""
+        primary, sub, second = TestKey(), TestKey(e=257), TestKey(e=65539)
+        block = pgp_packet(6, primary.body) + pgp_packet(13, b'test key <signing@example.org>') + pgp_packet(14, sub.body)
+
+        def revoked(*packets):
+            return pv.pgp_revoked(armor(block + b''.join(packets)).decode('ascii'))
+        self.assertEqual(revoked(), set())
+        self.assertEqual(revoked(revocation(0x28)), {sub.fingerprint})
+        self.assertEqual(revoked(revocation(0x20)), {primary.fingerprint, sub.fingerprint})
+        self.assertEqual(revoked(pgp_packet(6, second.body), revocation(0x20)), {second.fingerprint})
+        self.assertEqual(revoked(pgp_packet(6, second.body), revocation(0x28)), set(), '0x28 after a primary key')
 
 
 # ---------------------------------------------------------------------------------------------- the gate's layout
@@ -780,6 +1103,9 @@ def make_stage(stage: Path, vendor: Path, lock: Path, requirements: Path) -> Pat
     (internal / 'PIL').mkdir()
     (internal / 'PIL' / '_imagingft.cp311-win_amd64.pyd').write_bytes(b'freetype')
     (internal / 'python311.dll').write_bytes(b'python ' + os.urandom(64))
+    (internal / 'docs').mkdir()
+    for name in gate.MANUALS:       # (2.0.6) app.spec bundles the repository's two manuals
+        shutil.copyfile(gate.ROOT / name, internal / 'docs' / name)
     with contextlib.redirect_stdout(io.StringIO()):
         build.write_third_party(stage, '2.0.5', lock=lock, requirements=requirements,
                                 runtime=fake_runtime(stage.parent), node_version=lambda _exe: '24.22.1')
@@ -825,6 +1151,22 @@ class GateLayout(Base):
         with self.assertRaisesRegex(gate.GateError, 'does not list bin/ffprobe.exe'):
             gate.check_layout(self.stage, source_manifest=None)
 
+    def test_layout_requires_both_manuals_as_in_the_repository(self):
+        """(2.0.6) Settings → About opens _internal/docs/<manual>: a package without one, or with another text, fails."""
+        gate.check_layout(self.stage, source_manifest=None)
+        for name in gate.MANUALS:
+            with self.subTest(name=name):
+                manual = self.stage / '_internal' / 'docs' / name
+                kept = manual.read_bytes()
+                manual.unlink()
+                with self.assertRaisesRegex(gate.GateError, 'missing .*docs.*' + re.escape(name)):
+                    gate.check_layout(self.stage, source_manifest=None)
+                manual.write_bytes(kept + b'\n')
+                with self.assertRaisesRegex(gate.GateError, 'docs.*' + re.escape(name) + ' differs'):
+                    gate.check_layout(self.stage, source_manifest=None)
+                manual.write_bytes(kept)
+        gate.check_layout(self.stage, source_manifest=None)
+
     def test_file_list_and_its_binding_hash_agree_between_gate_and_installer(self):
         files = gate.stage_file_list(self.stage)
         self.assertEqual(files, sorted(installer.file_entries(self.stage), key=lambda item: item['path']))
@@ -832,6 +1174,8 @@ class GateLayout(Base):
         self.assertIn(EXE, [item['path'] for item in files])
         self.assertIn('_internal/vendor/bin/ffmpeg.exe', [item['path'] for item in files])
         self.assertIn('THIRD-PARTY.txt', [item['path'] for item in files])
+        self.assertIn('_internal/docs/使用说明.txt', [item['path'] for item in files])     # (2.0.6) installed with _internal
+        self.assertIn('_internal/docs/Manual.txt', [item['path'] for item in files])
 
 
 class ThirdParty(Base):
@@ -966,7 +1310,10 @@ class ThirdParty(Base):
                               'more_itertools', 'tomli', 'wheel'}, names)
         text = self.text_path.read_text(encoding='utf-8')
         self.assertIn('== Python packages the program is built from (requirements-lock.txt) ==', text)
-        self.assertIn('a few of them are build tools only and are not in this package.', text)
+        self.assertIn('some of them are not in this package: the build tools, and a few packages that are installed '
+                      'with the\ndependencies but that the program never imports.', text)
+        self.assertIn('其中有几个不在本包里：构建工具，以及安装依赖时一并装上、但程序从不导入的少数包。', text)
+        self.assertNotIn('build tools only', text)
         entries = gate.third_party_entries(text)
         entry = entries[f'setuptools {setuptools.version} (Python package)']
         start = next(index for index, line in enumerate(entry) if line.startswith('  Includes: '))
@@ -1138,6 +1485,130 @@ class ReleaseZip(unittest.TestCase):
         self.assertEqual(build.zip_path('2.0.5'), build.BUILD / 'ytdlp-desktop-2.0.5-win64.zip')
 
 
+class PublicRecord(unittest.TestCase):
+    """(2.0.6) build.py step 6 also writes the gate's release record as it can be published with the zip."""
+
+    def setUp(self):
+        self.work = Path(tempfile.mkdtemp(prefix='public-record-')).resolve()
+        self.addCleanup(shutil.rmtree, self.work, ignore_errors=True)
+        files = [{'path': EXE, 'size': 7, 'sha256': '1' * 64},
+                 {'path': '_internal/vendor/yt-dlp.exe', 'size': 9, 'sha256': '2' * 64},
+                 {'path': 'THIRD-PARTY.txt', 'size': 3, 'sha256': '3' * 64}]
+        # shaped as verification/verify_release.py step 7 writes it (paths of this machine, local times)
+        self.release = {
+            'status': 'passed', 'version': '2.0.6',
+            'exe': {'path': 'D:\\Work\\ytdlp-desktop\\build\\package-2.0.6\\' + APP + '\\' + EXE, 'size': 7,
+                    'sha256': '1' * 64},
+            'folder': {'path': 'D:\\Work\\ytdlp-desktop\\build\\package-2.0.6\\' + APP, 'size': 19, 'files': 3},
+            'source_sha256': 'a' * 64, 'built': '2026-12-04T21:30:45+08:00', 'build_inputs_sha256': 'b' * 64,
+            'tests_sha256': 'c' * 64,
+            'components': {'yt-dlp': '2026.11.23', 'ffmpeg': 'ffmpeg version N-128251-g6d1bfd7609-20261031',
+                           'ffprobe': 'ffprobe version N-128251-g6d1bfd7609-20261031', 'deno': 'deno 2.9.8',
+                           'scrapling': '0.4.9'},
+            'yt-dlp_bundled_sha256': '2' * 64, 'time_to_window': 1.2, 'self_test_seconds': 3.4,
+            'download_smoke': {'success': 1, 'files': ['fixture.wav'], 'seconds': 5.6, 'archive_entries': 1},
+            'tests': [{'file': 'test_a.py', 'tier': 'default', 'status': 'passed'},
+                      {'file': 'test_n.py', 'tier': 'net', 'status': 'skipped'}],
+            'skipped': ['test_n.py'], 'tiers': ['default', 'all', 'exe'],
+            'report': {'started': '2026-12-04T20:00:00+08:00', 'finished': '2026-12-04T20:21:00+08:00'},
+            'exe_report': {'started': '2026-12-04T21:40:00+08:00', 'finished': '2026-12-04T21:45:30+08:00'},
+            'timestamp': '2026-12-04T21:50:00+08:00',
+            'file_list': {'count': 3, 'size': 19, 'sha256': gate.file_list_sha256(files), 'files': files}}
+        self.destination = self.work / 'ytdlp-desktop-2.0.6-win64.release.json'
+
+    def test_the_public_record_has_no_local_path_or_offset_and_every_field(self):
+        build.write_public_record(self.release, self.destination, [b'nobody-here'])
+        data = self.destination.read_bytes()
+        self.assertNotIn(b'\r', data)
+        self.assertFalse(data.startswith(b'\xef\xbb\xbf'))
+        record = json.loads(data.decode('utf-8'))
+        text = json.dumps(record, ensure_ascii=False)
+        self.assertNotIn('D:\\\\Work', text)
+        self.assertNotIn('path', record['exe'])
+        self.assertNotIn('path', record['folder'])
+        self.assertEqual(record['exe'], {'name': EXE, 'size': 7, 'sha256': '1' * 64})
+        self.assertEqual(record['folder'], {'name': APP, 'size': 19, 'files': 3})
+        self.assertNotRegex(text, r'[+-]\d\d:\d\d"')                        # no time keeps an offset
+        self.assertEqual(record['built'], '2026-12-04T13:30:45Z')
+        self.assertEqual(record['report'], {'started': '2026-12-04T12:00:00Z', 'finished': '2026-12-04T12:21:00Z'})
+        self.assertEqual(record['exe_report']['finished'], '2026-12-04T13:45:30Z')
+        self.assertEqual(record['timestamp'], '2026-12-04T13:50:00Z')
+        for key in ('version', 'source_sha256', 'tests_sha256', 'build_inputs_sha256', 'components',
+                    'yt-dlp_bundled_sha256', 'tests', 'tiers', 'skipped', 'file_list', 'download_smoke'):
+            with self.subTest(key=key):
+                self.assertEqual(record[key], self.release[key])
+        self.assertEqual(record['file_list']['files'][1], {'path': '_internal/vendor/yt-dlp.exe', 'size': 9,
+                                                           'sha256': '2' * 64})
+        self.assertNotIn('commit', text)
+
+    def test_the_public_record_takes_every_field_the_gate_writes(self):
+        import ast
+        tree = ast.parse((ROOT / 'verification' / 'verify_release.py').read_text(encoding='utf-8'))
+        literal = next(node.value for node in ast.walk(tree) if isinstance(node, ast.Assign)
+                       and any(isinstance(target, ast.Name) and target.id == 'release' for target in node.targets)
+                       and isinstance(node.value, ast.Dict))
+        written = {key.value for key in literal.keys}
+        self.assertIn('tests_sha256', written)
+        self.assertEqual(written, set(self.release))                  # this test's record is shaped like the gate's
+        self.assertEqual(set(build.public_record(self.release)), written)
+
+    def test_a_privacy_needle_an_absolute_path_or_a_local_time_refuses(self):
+        needles = sorted({'zz-probe-user'.encode(encoding) for encoding in ('utf-8', 'utf-16-le')})
+        self.release['download_smoke']['files'] = ['zz-probe-user.wav']
+        with self.assertRaisesRegex(build.BuildError, 'user name, user folder or git e-mail'):
+            build.write_public_record(self.release, self.destination, needles)
+        self.release['download_smoke']['files'] = ['fixture.wav']
+        self.release['components']['deno'] = 'deno 2.9.8 (C:\\Users\\zz-probe-user\\deno.exe)'
+        folder = sorted({'c:\\\\users\\\\zz-probe-user'.encode('utf-8')})   # as JSON escapes it
+        with self.assertRaisesRegex(build.BuildError, 'user name, user folder or git e-mail'):
+            build.write_public_record(self.release, self.destination, folder)
+        with self.assertRaisesRegex(build.BuildError, '1 absolute paths'):
+            build.write_public_record(self.release, self.destination, [])
+        self.release['components']['deno'] = 'deno 2.9.8'
+        self.release['skipped'] = ['test_n.py at 2026-12-04T21:50:00+08:00']
+        with self.assertRaisesRegex(build.BuildError, '1 local times'):
+            build.write_public_record(self.release, self.destination, [])
+        self.release['skipped'] = ['test_n.py']
+        self.release['built'] = '2026-12-04T21:30:45'                            # no offset: cannot be told in UTC
+        with self.assertRaisesRegex(build.BuildError, 'has no offset'):
+            build.write_public_record(self.release, self.destination, [])
+        self.release['built'] = '2026-12-04T21:30:45+08:00'
+        del self.release['tests_sha256']
+        with self.assertRaisesRegex(build.BuildError, 'no tests_sha256'):
+            build.write_public_record(self.release, self.destination, [])
+        self.assertFalse(list(self.work.iterdir()), 'a refused record left a file')
+
+    def test_main_writes_it_once_beside_the_zip_with_the_zips_needles(self):
+        import ast
+        source = (ROOT / 'build.py').read_text(encoding='utf-8')
+        tree = ast.parse(source)
+        main = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'main')
+        segment = ast.get_source_segment(source, main)
+        self.assertEqual(len(main_calls('write_public_record')), 1)
+        self.assertLess(segment.index('write_zip('), segment.index('write_public_record('))
+        self.assertIn('write_public_record(release, public_record_path(version), needles)', segment)
+        self.assertIn('zip_stamp(record[\'built\']), needles)', segment)
+        self.assertEqual(build.public_record_path('2.0.6'), build.BUILD / 'ytdlp-desktop-2.0.6-win64.release.json')
+        self.assertIn('public_record_path(version)):', segment)           # the old one is deleted when staging
+
+    def test_a_record_that_would_be_refused_stops_before_the_zip(self):
+        """(2.0.6) main() checks the public record (public_record_data, the checks of write_public_record) before
+        write_zip, so a refused record leaves no zip and no .sha256; the check itself writes nothing."""
+        self.assertEqual(build.public_record_data(self.release, [b'nobody-here']),
+                         (json.dumps(build.public_record(self.release), ensure_ascii=False, indent=2) + '\n').encode())
+        self.release['components']['deno'] = 'deno 2.9.8 (C:\\Users\\zz-probe-user\\deno.exe)'
+        with self.assertRaisesRegex(build.BuildError, '1 absolute paths'):
+            build.public_record_data(self.release, [])
+        self.assertFalse(list(self.work.iterdir()), 'the check wrote a file')
+        import ast
+        source = (ROOT / 'build.py').read_text(encoding='utf-8')
+        main = next(node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef) and node.name == 'main')
+        segment = ast.get_source_segment(source, main)
+        self.assertIn('public_record_data(release, needles)', segment)
+        self.assertLess(segment.index('public_record_data(release, needles)'), segment.index('write_zip('))
+        self.assertLess(segment.index('needles = privacy_needles()'), segment.index('public_record_data('))
+
+
 class BuildInputFingerprint(unittest.TestCase):
     def setUp(self):
         self.runner = load('run_tests_for_build_inputs', ROOT / 'verification' / 'run_tests.py')
@@ -1278,6 +1749,9 @@ class GateTestEvidence(unittest.TestCase):
         self.assertEqual(evidence['exe_report']['tiers'], ['exe'])
         self.assertEqual((evidence['sources'], evidence['exe_hash']),
                          (self.runner.source_sha256(), sha(self.exe.read_bytes())))
+        # (2.0.6) the tests the reports ran, for tests_sha256 of the release record
+        self.assertEqual(evidence['tests_digest'], self.runner.tests_sha256())
+        self.assertEqual(evidence['tests_digest'], evidence['report']['tests_sha256'])
         self.assertFalse((self.work / 'verify' / 'report.json').read_text(encoding='utf-8') == self.good['report-source.json'],
                          'report.json is the last run (the exe pass); the gate does not read it')
         # (2.0.0 S2 Q4) the frozen released sources are gone; (2.0.1) so is the message-key evidence of 1.8.0
@@ -1480,6 +1954,18 @@ class InstallerFileList(Base):
                          (len(installed), sum(item['size'] for item in installed)))
         self.assertEqual(receipt['files'], info['files'] - 1)
         installer.discard(self.target, [installer.NEW_INTERNAL, installer.NEW_EXE])
+        # (2.0.6) and so does the line of --dry-run that says what will be installed
+        before = self.snapshot()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = installer.main(['--stage', str(self.stage), '--target', str(self.target), '--dry-run',
+                                   '--old-version', '1.5.1',
+                                   '--instance-name', 'Local\\YtDlpDesktop.Test.' + uuid.uuid4().hex[:12]])
+        self.assertEqual(code, 0, output.getvalue())
+        self.assertEqual(self.snapshot(), before)
+        installed_size = sum(item['size'] for item in installed)
+        self.assertIn(f'将安装 1.6.0（{len(installed)} 个文件，{installed_size / 1e6:.1f} MB）', output.getvalue())
+        self.assertNotIn(f'（{info["files"]} 个文件，', output.getvalue())
 
         real_copytree = shutil.copytree
 

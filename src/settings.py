@@ -19,7 +19,7 @@ RESOLUTIONS = ('best', '2160p / 4K', '1440p', '1080p', '720p', '480p')   # engin
 NAMING = ('title', 'clean', 'title_id')
 APPEARANCE = ('light', 'dark', 'system')
 LANGUAGES = ('system', 'zh', 'en')     # i18n.CHOICES (the tests compare the two)
-# (2.0.0 S4) The schedules of a subscription in seconds, in menu order: every 15 min, hourly, daily, manual only.
+# (2.0.0) The schedules of a subscription in seconds, in menu order: every 15 min, hourly, daily, manual only.
 # The one source of the allowed values (library.py checks them, the pages list them).
 SCHEDULES = (900, 3600, 86400, 0)
 BAD_NAME = 'settings.bad.json'
@@ -53,7 +53,7 @@ def defaults(output=None) -> dict:
         'zoomed': False,
         'appearance': 'light',
         'language': 'system',          # i18n.stored_choice / store_choice
-        'subscription_media_only': True,     # (2.0.0 S4) the defaults of a new subscription
+        'subscription_media_only': True,     # (2.0.0) the defaults of a new subscription
         'subscription_first_new': True,
         'subscription_interval': 3600,       # one of SCHEDULES
     }
@@ -220,7 +220,7 @@ def load() -> dict:
 
     When settings.json exists but cannot be opened (another program holds it without sharing
     it, also after READ_RETRY), the defaults are returned with the key '_held': save() then
-    never writes these defaults over the owner's file (final-data-safety-3).
+    never writes these defaults over the owner's file.
     """
     try:
         data = _read_checked() or {}

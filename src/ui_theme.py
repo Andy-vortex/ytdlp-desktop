@@ -1,6 +1,6 @@
 """Design system of YT-DLP下载器: colour tokens, theme patch, widget factories, ttk styles.
 
-One module owns every colour, font, size and widget look of the app (SPEC 3.13).
+One module owns every colour, font, size and widget look of the app.
 It imports the standard library, tkinter, customtkinter and PIL only, never an
 app module, so that the collect worker and the self-test never pay for it.
 
@@ -45,7 +45,7 @@ ACCENT_TEXT = ('#2557D0', '#8FB0FF')        # accent-coloured text
 ACCENT_SOFT = ('#EDF3FF', '#1E3260')        # soft buttons, info chip
 ACCENT_SOFT_HOVER = ('#DFE9FF', '#263D73')
 ACCENT_DISABLED = ('#A9BEF5', '#2A3446')    # disabled primary button
-ACCENT_DISABLED_TEXT = ('#FFFFFF', '#8792A6')   # (WP7) its text: white in light mode, dimmed in dark mode
+ACCENT_DISABLED_TEXT = ('#FFFFFF', '#8792A6')   # its text: white in light mode, dimmed in dark mode
 DISABLED_SOFT = ('#F1F4F9', '#222B3B')      # disabled soft / danger button
 OK = ('#0B6B4C', '#5FD3A8')
 OK_SOFT = ('#E7F6F0', '#12372E')
@@ -55,7 +55,7 @@ DANGER = ('#B93026', '#FF9B8F')
 DANGER_SOFT = ('#FDECEA', '#44201D')
 DANGER_SOFT_HOVER = ('#FAD9D5', '#55302C')
 IDLE_SOFT = ('#EEF2F9', '#283345')          # idle chip, segmented track
-SEGMENT_ON = ('#FFFFFF', '#37435A')         # (WP7) selected segment: raised above the track in both modes
+SEGMENT_ON = ('#FFFFFF', '#37435A')         # selected segment: raised above the track in both modes
 SELECT = ('#DCE7FF', '#2A4175')             # table selection
 MENU = ('#F1F5FC', '#253042')               # option menus
 MENU_BUTTON = ('#E5ECF8', '#313D51')
@@ -67,7 +67,7 @@ TRACK = ('#E9EFF9', '#283345')              # progress track
 SWITCH_TRACK = ('#DDE4EF', '#313D51')
 SWITCH_ON = ('#BFD2FF', '#31508F')
 SWITCH_KNOB_OFF = ('#8A97AD', '#7C8AA3')
-SWITCH_KNOB_DISABLED = ('#A9BEF5', '#56657F')   # (WP7) knob of a switch that is on and disabled
+SWITCH_KNOB_DISABLED = ('#A9BEF5', '#56657F')   # knob of a switch that is on and disabled
 SIDE = ('#111F35', '#0D131D')               # sidebar
 SIDE_HOVER = ('#203451', '#1B2435')
 SIDE_ACTIVE = ('#253D63', '#1E3260')
@@ -91,7 +91,7 @@ TEXT_PAIRS = [
     (OK, OK_SOFT), (WARN, WARN_SOFT), (DANGER, DANGER_SOFT), (DANGER, DANGER_SOFT_HOVER),
     (SIDE_TEXT, SIDE), (SIDE_TEXT, SIDE_HOVER), (SIDE_MUTED, SIDE), (SIDE_MUTED, SIDE_CARD), (WHITE, SIDE_ACTIVE),
     (SIDE_OK, SIDE), (SIDE_INFO, SIDE), (SIDE_WARN, SIDE), (SIDE_DANGER, SIDE), (SIDE_WARN, SIDE_HOVER),
-    (INK, SEGMENT_ON),                                  # (WP7) the selected segment of a tab bar
+    (INK, SEGMENT_ON),                                  # the selected segment of a tab bar
 ]
 
 FAMILY = 'Microsoft YaHei UI'
@@ -109,14 +109,14 @@ PAGE_MAX = 1080
 WHEEL_STEP = 56          # logical px a ScrollArea moves per wheel notch
 TABLE_ROW_H = 32         # logical px of one table row
 TABLE_FONT = 12          # table text uses the caption size
-# (2.0.0 S4) The spacing scale of the pages (00-system 2.2): INLINE between neighbours on one line, GAP between
+# (2.0.0) The spacing scale of the pages: INLINE between neighbours on one line, GAP between
 # two lines, PAD inside notice bars and dialogs, SECTION between parts of a page.
 INLINE = 8
 PAD = 16
 SECTION = 24
 SETTINGS_MAX = 560       # the settings page is never wider (a label stays near its switch)
 PATH_W = 320             # the width of a path button (path_button)
-# (2.0.0 S4) The few words the shared pieces show themselves, in the running language.  This module imports no
+# (2.0.0) The few words the shared pieces show themselves, in the running language.  This module imports no
 # app module, so the app fills them once at start-up (studio: common.cancel / save / choose_ellipsis).
 WORDS = {'cancel': '', 'save': '', 'choose': ''}
 
@@ -135,8 +135,8 @@ ICON_PENDING = 0xEA3A       # empty circle: a task that never started
 ICON_FOLDER = 0xE8B7
 ICON_SKIP = 0xE72A
 ICON_MORE = 0xE712          # the '⋯' of menu_button
-ICON_ARCHIVE = 0xE7B8       # (2.0.0 S4) the download folder button while downloads are archived
-ICON_UPDATE = 0xE74A        # (2.0.0 S4) 'Up': the sidebar's 'Update available' link
+ICON_ARCHIVE = 0xE7B8       # (2.0.0) the download folder button while downloads are archived
+ICON_UPDATE = 0xE74A        # (2.0.0) 'Up': the sidebar's 'Update available' link
 ICON_FONT_FILES = ('SegoeIcons.ttf', 'segmdl2.ttf')   # tried in this order under %WINDIR%\Fonts
 ICON_PX = 64                                           # master size the glyphs are drawn at
 
@@ -529,7 +529,7 @@ class AppButton(ctk.CTkButton):
         self._kind = kind
         self._fill = kw['fg_color']
         self._fill_off = fill_off
-        self._image_on = kw.get('image')        # (WP7) the enabled image; disabled shows a dimmed copy
+        self._image_on = kw.get('image')        # the enabled image; disabled shows a dimmed copy
         super().__init__(master, text=text, command=command, **kw)
         if self.cget('state') == 'disabled':
             self.configure(state='disabled')
@@ -549,7 +549,7 @@ class AppButton(ctk.CTkButton):
         super().configure(require_redraw=require_redraw, **kwargs)
 
     def _swap_image(self, kwargs):
-        """(WP7) A ``ui_theme.icon`` on a disabled button is shown dimmed like the text."""
+        """A ``ui_theme.icon`` on a disabled button is shown dimmed like the text."""
         if 'image' in kwargs:
             self._image_on = kwargs['image']    # an explicit image becomes the enabled look
         state = kwargs.get('state', getattr(self, '_state', 'normal'))
@@ -558,7 +558,7 @@ class AppButton(ctk.CTkButton):
             kwargs['image'] = shown
 
     def set_kind(self, kind, image=None):
-        """(2.0.0 S4) Show this button as another ``kind`` (the one solid button of a view moves with the
+        """(2.0.0) Show this button as another ``kind`` (the one solid button of a view moves with the
         stage of its flow).  The same kind and no image: nothing happens, so calling it on every refresh
         costs nothing; ``image`` (a ``ui_theme.icon``) replaces the icon, dimmed while disabled."""
         if kind == self._kind and image is None:
@@ -573,11 +573,11 @@ class AppButton(ctk.CTkButton):
 
 
 def fitted_width(parent, text, size='md', ghost=False, inset=GAP):
-    """(WP7) The width (logical px, at least 72) an ``AppButton`` needs to show ``text`` in full.
+    """The width (logical px, at least 72) an ``AppButton`` needs to show ``text`` in full.
 
-    (2.0.0 S4 visual fix) ``ghost=True``: the width of a ghost button, its text + GAP on each side and no 72
+    (2.0.0 visual fix) ``ghost=True``: the width of a ghost button, its text + GAP on each side and no 72
     floor, so the space around a ghost button is only the gap the caller gives it (no empty button edge).
-    (final polish) ``inset``: the space on each side of a ghost button's text (the log page's Copy sits next to
+    ``inset``: the space on each side of a ghost button's text (the log page's Copy sits next to
     its '⋯' with INLINE).
 
     A button narrower than its text grows only through grid propagation; a redraw that
@@ -698,7 +698,7 @@ def icon(code, tone='ink', size=16):
         return None
 
 
-# (WP7) A disabled button shows its icon in the colour of its disabled text: on a primary
+# A disabled button shows its icon in the colour of its disabled text: on a primary
 # button ACCENT_DISABLED_TEXT (white in light mode, as before), on the other kinds FAINT.
 _ICON_TONES['on_accent_off'] = ACCENT_DISABLED_TEXT
 _BUTTON_ICON_OFF = {'primary': 'on_accent_off'}
@@ -885,7 +885,7 @@ def icon_font_family(widget):
 
 
 class AppOptionMenu(ctk.CTkOptionMenu):
-    """Drop-down whose arrow is one clean chevron (lead review item 1).
+    """Drop-down whose arrow is one clean chevron.
 
     customtkinter draws its arrow on Windows as the letter "Y" of its own shapes font, which
     reads as a squashed double chevron at 200 %. Here that item is hidden and the ChevronDown
@@ -937,7 +937,7 @@ def _label_maps(values, labels):
 
 
 class LabeledOptionMenu(AppOptionMenu):
-    """(1.7.0, I18N.md 7) An ``AppOptionMenu`` that shows labels and stores values.
+    """(1.7.0) An ``AppOptionMenu`` that shows labels and stores values.
 
     The menu lists the labels; ``variable`` (when given) holds the stored *value* and is
     followed when somebody writes it; ``command`` is called with the value; ``get()`` returns
@@ -1095,7 +1095,7 @@ class AppSwitch(ctk.CTkSwitch):
     def __init__(self, master, text='', variable=None, **kw):
         kw.setdefault('switch_width', 38)
         kw.setdefault('switch_height', 20)
-        # (final polish) No border: CustomTkinter draws the knob over the full height, the track inside the border,
+        # No border: CustomTkinter draws the knob over the full height, the track inside the border,
         # so with a border the knob stood out of the track on its own side and an off switch ended 3 px left of
         # an on one.  Without it the track is as high as the knob and both states fill the same box.
         kw.setdefault('border_width', 0)
@@ -1142,7 +1142,7 @@ def switch(parent, text='', variable=None, **kw):
 
 
 class AppTextbox(ctk.CTkTextbox):
-    """(2.0.0 S4) Multi-line input with a placeholder: a faint label laid over the box while it is empty,
+    """(2.0.0) Multi-line input with a placeholder: a faint label laid over the box while it is empty,
     focused or not (``placeholder_label``, None without a placeholder).  ``set_dimmed(True)`` shows the box
     as taken by another activity: disabled, faint text on SURFACE, no placeholder."""
 
@@ -1369,7 +1369,7 @@ def scroll_area(parent, **kw):
 
 
 # ---------------------------------------------------------------- keyboard focus of stacked frames
-# (final-fix-ui, polish-visual-1 / polish-visual-2) Pages and tab frames lie on top of each other
+# Pages and tab frames lie on top of each other
 # and are shown with tkraise(): a covered frame stays mapped, which keeps a switch cheap (no
 # window of a page is unmapped and mapped again), but Tk's Tab traversal (tk_focusNext and
 # tk_focusPrev, through ::tk::FocusOK) would still walk into it.  ::tk::FocusOK is wrapped once
@@ -1422,14 +1422,14 @@ class Tabs(ctk.CTkFrame):
     """A segmented tab bar and one frame per tab, on the page itself (no card, no border).
 
     Same calls as ``CTkTabview`` (``add``, ``tab``, ``set``, ``get``).  The bar (``bar``, CONTROL_H_SM
-    high) stands above the tab frames, or, with ``bar_parent`` (2.0.0 S4: the library page passes
+    high) stands above the tab frames, or, with ``bar_parent`` (2.0.0: the library page passes
     ``page.header.left``), is packed into that container from the left; the tab frames stay in the
     Tabs frame either way, in row 1, without inset.
 
     The tab frames are stacked and raised (a switch unmaps nothing).  The frames of the other
     tabs take no Tab focus (``hide_from_focus``), and a keyboard focus left inside a tab that
     is no longer shown moves to the new one: to ``focus(name)``'s widget when that callback is
-    given and returns one, else to the tab frame itself (final-fix-ui, polish-function-3).
+    given and returns one, else to the tab frame itself.
     """
 
     def __init__(self, master, names, command=None, focus=None, labels=None, bar_parent=None, **kw):
@@ -1537,7 +1537,7 @@ class _Segments(ctk.CTkSegmentedButton):
     """The segmented bar of ``Tabs`` and ``segmented``: the chosen segment's text is INK, the others MUTED
     (the raised segment and its darker text say the same thing), and every segment keeps an even physical width.
 
-    (final fix round 1, zh-1; 2.0.0 S4 visual fix for the tab bar too) A segment that grows to its text can get
+    (2.0.0 visual fix for the tab bar too) A segment that grows to its text can get
     an odd physical width; its rounded end is then drawn one px short and the bar colour shows as a thin line
     beside the last segment's corners.  Every segment, also one added later, is kept at an even width."""
 
@@ -1574,7 +1574,7 @@ class _Segments(ctk.CTkSegmentedButton):
 
 
 class LabeledSegmentedButton(_Segments):
-    """(1.7.0, I18N.md 7) A ``_Segments`` bar that shows labels and stores values: ``command``
+    """(1.7.0) A ``_Segments`` bar that shows labels and stores values: ``command``
     gets the value, ``get()`` returns it and ``set()`` takes a value (a label is accepted too).
     ``cget('values')`` gives the shown labels, ``stored_values`` the values."""
 
@@ -1813,7 +1813,7 @@ class AppTable(ttk.Treeview):
         self.empty_label.configure(text=self._empty)
         self._toggle_hint()
 
-    # ------------------------------------------------------------ cut cells (1.6.0 WP5 fix round 1)
+    # ------------------------------------------------------------ cut cells (1.6.0)
     def ellipsize(self, middle=()):
         """From now on show every cell cut to its column width with '…' instead of clipped mid-glyph.
 
@@ -1996,7 +1996,7 @@ def empty_state(parent, text, icon_code=None, action=None):
     """Transparent frame with a faint icon over a muted caption, centred in whatever space it gets.
 
     ``action`` = (label, command) adds one soft button below the
-    caption (2.0.0 S4: an empty view says what to do next).
+    caption (2.0.0: an empty view says what to do next).
     Attributes: ``hint_label``, ``icon_label`` (None without an icon), ``action_button`` (None without an action).
     """
     frame = ctk.CTkFrame(parent, fg_color='transparent', corner_radius=0, width=0, height=0)
@@ -2018,7 +2018,7 @@ def empty_state(parent, text, icon_code=None, action=None):
 
 
 def section_label(parent, text):
-    """(2.0.0 S4) The small muted name of a group of rows (settings page); the caller grids it with SECTION
+    """(2.0.0) The small muted name of a group of rows (settings page); the caller grids it with SECTION
     above (0 for the first group) and INLINE below."""
     return label(parent, text, role='caption', text_color=MUTED, anchor='w')
 
@@ -2031,7 +2031,7 @@ def set_enabled(widget, usable):
 
 
 def show(widget, visible):
-    """(2.0.0 S4) grid() or grid_remove() ``widget`` only when that changes anything (a widget gridded once
+    """(2.0.0) grid() or grid_remove() ``widget`` only when that changes anything (a widget gridded once
     remembers its place).  True when it changed.  A ScrollArea is shown through its outer frame (the inner
     one always sits in the canvas)."""
     widget = getattr(widget, '_parent_frame', widget)
@@ -2045,7 +2045,7 @@ def show(widget, visible):
     return True
 
 
-# ---------------------------------------------------------------- menus (2.0.0 S4, 00-system 3.1)
+# ---------------------------------------------------------------- menus (2.0.0)
 SEPARATOR = None        # a line between two groups of a menu
 
 
@@ -2173,7 +2173,7 @@ def bind_menu(widget, items):
             pass        # a Tk without the menu key's keysym
 
 
-# ---------------------------------------------------------------- one-line text dialog (00-system 3.2)
+# ---------------------------------------------------------------- one-line text dialog
 class TextDialog(ctk.CTkToplevel):
     """The window of ``ask_text``: an entry and [Cancel] [OK]; Enter accepts, Esc cancels, OK is grey while
     the entry is blank.  ``result`` is the stripped text after OK, else None.  Built without waiting, so
@@ -2259,7 +2259,7 @@ def ask_text(parent, title, initial=''):
     return dialog.result
 
 
-# ---------------------------------------------------------------- notice bar (00-system 2.9, 3.4)
+# ---------------------------------------------------------------- notice bar
 _NOTICE_TONES = {'idle': (INK, SURFACE_ALT), 'warn': (WARN, WARN_SOFT)}
 
 
@@ -2336,7 +2336,7 @@ def notice_bar(parent, tone='idle'):
     return NoticeBar(parent, tone)
 
 
-# ---------------------------------------------------------------- path button (00-system 3.6)
+# ---------------------------------------------------------------- path button
 def _middle_cut(path, measure, width):
     """``path`` cut in the middle to ``width`` pixels: the drive and the last folder stay ('D:\\Media\\…\\Downloads'),
     then only the last folder cut at its end, then the plain end cut."""

@@ -491,6 +491,29 @@ class ChannelMatrixTests(AppCase):
             app.operation = None
             self.close(app)
 
+    def test_every_key_through_the_detail_of_a_list_row_that_saved_files(self):
+        """(B1) The row detail of a playlist, search or channel link that failed after it saved files: the
+        count, then the reason, in the running language (no Chinese in the English window)."""
+        for lang in ('en', 'zh'):
+            app = self.make_app(lang)
+            app.populate_queue([URL])
+            app.operation = 'download'
+            for key in KEYS:
+                live = msg(key, **sample_params(key))
+                for form, value in (('live', live), ('stored', stored(live))):
+                    with self.subTest(lang=lang, key=key, form=form):
+                        app.handle('item', {'index': 1, 'total': 1, 'url': URL, 'multi': True})
+                        app.handle('item_done', {'index': 1, 'success': False, 'cancelled': False, 'files': 2,
+                                                 'bot_check': False, 'reason': value, 'error': ''})
+                        detail = app.row_model[0]['detail']
+                        self.assertEqual(detail, i18n.t('download.detail.failed_files', files=2,
+                                                        reason=messages.show(value)))
+                        self.assertEqual(ui_theme.full_text(app.rows[0]['detail']), f'01 · {detail}')
+                        if lang == 'en':
+                            self.assertEqual(CJK.findall(detail), [])
+            app.operation = None
+            self.close(app)
+
     def test_every_key_through_the_unfinished_rows(self):
         """Unfinished row and reason dialog after unfinished.save / load (2.0.0: the stored key and params,
         read back whole, S2-DESIGN.md D7)."""

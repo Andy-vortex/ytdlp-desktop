@@ -3,7 +3,7 @@ errors are messages).
 
 ``id`` is what is persisted (2.0.0: settings.json, failed-downloads.json, the job records of the
 history store it as ``mode``) and the stable short name used in keys (the unfinished list, the
-downloads table); the format menu and every other place show it as i18n.t('format.' + id) (2.0.0 S4: one
+downloads table); the format menu and every other place show it as i18n.t('format.' + id) (2.0.0: one
 name per format).  The resolution is stored as it is
 ('1080p', '2160p / 4K'), with BEST ('best') for no height limit.
 """

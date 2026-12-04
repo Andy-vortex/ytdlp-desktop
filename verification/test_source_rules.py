@@ -26,7 +26,7 @@ import repo_files
 
 ALLOW_FILE = _sandbox.ROOT / 'verification' / 'golden' / 'text-allow.json'
 # Pinned on purpose: a text a user can see (even in a rare state) goes into a catalog, never into this list.
-ALLOW_COUNT = 30
+ALLOW_COUNT = 31
 # Listed texts that equal the Chinese of a catalog key.  Each is a name on disk or a stored mark that happens to read
 # like an interface word; renaming it would lose existing data.  Only "equal -> reported" is checked, never "still
 # equal": the wording drill (i18n_drill.py) changes the catalog texts.
@@ -261,7 +261,8 @@ class TreeTests(unittest.TestCase):
         self.assertEqual(unmarked, [], 'binary files: add their type to .gitattributes as "binary"')
         for name in ('src/library_ui.py', 'src/engine.py', 'verification/golden/stored-keys.json', 'requirements-lock.txt',
                      'requirements-build.txt', 'app.spec', 'vendor.lock.json', '.gitattributes', 'README.md',
-                     '.github/workflows/quick.yml'):   # (2.0.5) the CI workflow is a repository text file too
+                     '.github/workflows/quick.yml',    # (2.0.5) the CI workflow is a repository text file too
+                     'Manual.txt', '使用说明.txt'):     # (2.0.6) the two manuals the package carries
             self.assertIn(name, text)
         # (2.0.1) 128 text files: the 23 allow files, test_text_guard, guard_contract and docs/GUARDS.md went, test_v201_fixes
         # came (185 at 2.0.0 S1)

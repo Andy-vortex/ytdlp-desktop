@@ -264,7 +264,7 @@
     },
     {
       "name": "GNU libiconv",
-      "version": "not reported by lxml (winlibs build of lxml/libxml2-win-binaries)",
+      "version": "1.17 (as lxml 6.1.3 reports it: lxml.etree.ICONV_COMPILED_VERSION == (1, 17))",
       "license": "LGPL-2.1-or-later",
       "part_of": "lxml: built into lxml's etree module",
       "with": "lxml==6.1.3",

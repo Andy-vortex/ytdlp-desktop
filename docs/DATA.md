@@ -59,7 +59,7 @@ P := 整数 | 浮点数 | 原文字符串 | M
 
 - `资料信息.json`：`{"version": 2, url, source, title: M, page_title?: M, created, files, transcripts, id?, uploader?, description?, webpage_url?, upload_date?, downloaded?}`，`indent=2`。`version` 只在文件里，`archives.data` 不带（资料库已有 `user_version`）。`阅读说明.txt`、`网页正文.*` 按当前语言写。
 - `settings.json`：平铺对象，没有版本标记；`language`（`system` / `zh` / `en`）是正式键；`mode` / `resolution` 存代码值；不认识的键不读、不写回。读取按现有规则逐项校验，不合规的值回到默认值（1.8.1 的中文 `mode`、`最佳` 因此回到默认格式与 `best`，`_extra.language` 不读）。
-- `settings.json` 里新订阅的默认值（2.0.0 S4，设置 → 新订阅）：`subscription_media_only`（布尔，默认 `true`，仅媒体链接）、`subscription_first_new`（布尔，默认 `true`，包含已有内容）、`subscription_interval`（秒，取值只能是 `settings.SCHEDULES` = `900` / `3600` / `86400` / `0`，默认 `3600`；`3600.0` 读作 `3600`，`true`、`7200`、`NaN` 和其他类型回到默认）。文件里没有这三个键时取默认值，不需要转换。订阅计划的取值只有 `settings.SCHEDULES` 一处来源，`library.py` 的检查也引用它。
+- `settings.json` 里新订阅的默认值（2.0.0，设置 → 新订阅）：`subscription_media_only`（布尔，默认 `true`，仅媒体链接）、`subscription_first_new`（布尔，默认 `true`，包含已有内容）、`subscription_interval`（秒，取值只能是 `settings.SCHEDULES` = `900` / `3600` / `86400` / `0`，默认 `3600`；`3600.0` 读作 `3600`，`true`、`7200`、`NaN` 和其他类型回到默认）。文件里没有这三个键时取默认值，不需要转换。订阅计划的取值只有 `settings.SCHEDULES` 一处来源，`library.py` 的检查也引用它。
 
 ## 6. 不是 v2 的文件：改名保留，从空白开始
 

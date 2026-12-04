@@ -1,4 +1,4 @@
-"""The unfinished list, failed-downloads.json, as plain dicts (format 2; 2.0.0 S2-DESIGN.md 1.3).
+"""The unfinished list, failed-downloads.json, as plain dicts (format 2; 2.0.0).
 
     {"version": 2, "entries": [{"key", "format", "url", "title", "reason", "error", "time", "referer", "options"}]}
 
@@ -10,7 +10,7 @@ OPTION_DEFAULTS are left out in the file and put back when it is read).  Compact
 through one path (_write), kept below SAFE_SIZE (the oldest entries go to an overflow file).  A file
 that exists but cannot be read completely is renamed to failed-downloads.bad-<time>.json before a new
 list is written.  A file that is not version 2 (1.5.1-1.8.1 wrote others) is such a file: its format
-cannot be recognised (PLAN 3.10); load_at_start sets it aside when the window starts.
+cannot be recognised (docs/DATA.md section 6); load_at_start sets it aside when the window starts.
 """
 from __future__ import annotations
 
@@ -190,7 +190,7 @@ def _keep_unreadable(path, problem, log) -> None:
 
 
 def load_at_start(log) -> list[dict]:
-    """(2.0.0, PLAN 3.10) load() for the window's start.  A list file that is there but gives no entry
+    """(2.0.0; docs/DATA.md section 6) load() for the window's start.  A list file that is there but gives no entry
     (not version 2, damaged, too large, unreadable) is set aside now and reported to ``log``; a version-2
     file with some unusable entries keeps them and is left to the first merge (1.8.1).  Never raises."""
     path = paths.failed_file()
@@ -336,7 +336,7 @@ def save(entries, log=None):
 
 
 def _write(path, entries, log) -> None:
-    """(2.0.0, S2-DESIGN.md 1.3) The one way the list file is written: the entries that fit into
+    """(2.0.0) The one way the list file is written: the entries that fit into
     SAFE_SIZE (the oldest others to an overflow file first), atomically."""
     kept, moved, text = _fit(entries)
     if moved:

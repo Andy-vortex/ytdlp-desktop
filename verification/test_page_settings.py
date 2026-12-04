@@ -20,6 +20,8 @@ On a real (invisible) window:
   - the language notice sits right below the language row: 重启后生效 with 立即重启 when idle, 任务结束后可重启
     without a button while busy;
   - a restart keeps only the two link boxes (the subscription name field is gone, M5);
+  - (2.0.6) About starts with the ghost button 使用说明 / Manual, usable at any time, which opens the manual of the
+    running language (paths.manual_path; both files exist there) and says a failure under dialog.open_file_failed;
   - in English no label, button or menu of the page shows Chinese except the language names.
 """
 import _sandbox
@@ -32,6 +34,7 @@ from unittest import mock
 
 import customtkinter as ctk
 import i18n
+import paths
 import settings
 import ui_settings
 import ui_theme
@@ -229,6 +232,79 @@ class SettingsPageTests(unittest.TestCase):
         self.assertIs(app.subscription_interval_menu.cget('variable'), app.subscription_interval)
         self.assertEqual(app.proxy_entry.cget('textvariable'), app.proxy)
         self.assertEqual(app.archive_switch._command, app.save_settings)
+
+    # ------------------------------------------------------------------ (2.0.6) the manual
+    def test_the_manual_button_opens_the_chinese_manual(self):
+        """About starts with a ghost button 使用说明 above the versions; it opens the running language's manual."""
+        app = self.make_app()
+        app.show_settings('about')
+        settle(app)
+        button = app.manual_button
+        self.assertIs(button.master, app.settings_area)
+        self.assertEqual(button.cget('text'), _sandbox.zh_t('settings.about.manual'))
+        self.assertEqual(button.kind, 'ghost')
+        self.assertEqual(button._command, app.open_manual)
+        self.assertTrue(shown(button))
+        self.assertTrue(self.in_view(app, button))
+        self.assertEqual(state(button), 'normal')
+        self.assertNotIn(button, app.controls + app.input_controls + app.update_buttons)
+        rows = [int(widget.grid_info()['row']) for widget in (app.settings_groups['about'], button,
+                                                              app.about_rows[0][0])]
+        self.assertEqual(rows, [rows[0], rows[0] + 1, rows[0] + 2], 'group label, manual, then the versions')
+        self.assertEqual(int(button.grid_info()['column']), 0)
+        # the text starts where the page's labels start (the group label, the version rows), also after a
+        # redraw that grids the button again (customtkinter does that after a scaling change)
+        lefts = {'group': app.settings_groups['about']._label.winfo_rootx(),
+                 'version row': app.about_rows[0][0]._label.winfo_rootx(),
+                 'naming row': app.settings_area.grid_slaves(row=int(app.naming_menu.grid_info()['row']),
+                                                             column=0)[0]._label.winfo_rootx(),
+                 'manual text': button._text_label.winfo_rootx()}
+        self.assertEqual(len(set(lefts.values())), 1, lefts)
+        button._create_grid()
+        settle(app)
+        self.assertEqual(button._text_label.winfo_rootx(), lefts['group'], 'still aligned after a regrid')
+        with mock.patch.object(ui_settings.os, 'startfile', create=True) as startfile:
+            button.invoke()
+        startfile.assert_called_once_with(paths.manual_path('zh'))
+        self.assertEqual(paths.manual_path('zh'), _sandbox.ROOT / '使用说明.txt')
+        app.set_busy(True)
+        self.assertEqual(state(button), 'normal', 'reading the manual is allowed while busy')
+        app.set_busy(False)
+
+    def test_a_manual_that_cannot_be_opened_is_said_with_the_open_file_title(self):
+        app = self.make_app()
+        error = FileNotFoundError(2, 'not found', str(paths.manual_path('zh')))
+        with mock.patch.object(ui_settings.os, 'startfile', side_effect=error, create=True), \
+                mock.patch.object(ui_settings.messagebox, 'showerror') as showerror:
+            app.open_manual()
+        showerror.assert_called_once()
+        self.assertEqual(showerror.call_args.args[0], i18n.t('dialog.open_file_failed'))
+        self.assertEqual(showerror.call_args.kwargs['parent'], app)
+
+    def test_both_manuals_are_where_paths_says(self):
+        """From source: the repository root; packaged (sys.frozen): the docs folder app.spec fills in _internal."""
+        self.assertEqual(paths.manual_path('zh').name, '使用说明.txt')
+        self.assertEqual(paths.manual_path('en').name, 'Manual.txt')
+        for language in i18n.LANGUAGES:
+            with self.subTest(language=language):
+                path = paths.manual_path(language)
+                self.assertEqual(path.parent, paths.RESOURCE_ROOT)
+                self.assertTrue(path.is_file(), path)
+                self.assertGreater(path.stat().st_size, 1000, path)
+        root = paths.RESOURCE_ROOT
+        with mock.patch.object(paths.sys, 'frozen', True, create=True):
+            for language in i18n.LANGUAGES:
+                self.assertEqual(paths.manual_path(language), root / 'docs' / paths.manual_path(language).name)
+        spec = (_sandbox.ROOT / 'app.spec').read_text(encoding='utf-8')
+        self.assertIn("data += [(str(root / '使用说明.txt'), 'docs'), (str(root / 'Manual.txt'), 'docs')]", spec)
+
+    def test_a_button_without_the_private_grid_method_is_left_as_it_is(self):
+        """(2.0.6) flush_text_left on a customtkinter whose button has no _create_grid: nothing changes and
+        nothing is raised, so the window still opens (only the alignment check above would fail)."""
+        button = mock.Mock(spec=['grid_columnconfigure'])
+        self.assertIsNone(ui_settings.flush_text_left(button))
+        button.grid_columnconfigure.assert_not_called()
+        self.assertFalse(hasattr(button, '_create_grid'))
 
     def test_check_for_updates_is_the_only_solid_button_and_swaps_with_stop(self):
         app = self.make_app()
@@ -498,6 +574,23 @@ class EnglishSettingsPageTests(unittest.TestCase):
                     self.assertEqual(app.check_update_button.cget('text'), _sandbox.en_t('settings.engine.check'))
                     self.assertEqual(app.settings_groups['subscriptions'].cget('text'),
                                      _sandbox.en_t('settings.group.subscriptions'))
+                finally:
+                    app.destroy()
+
+    def test_the_english_page_opens_the_english_manual(self):
+        """(2.0.6) Manual opens Manual.txt in English."""
+        with _sandbox.language('en'):
+            _sandbox.write_settings()
+            with mock.patch.object(updater, 'check_latest', no_network), \
+                    mock.patch.object(StudioApp, 'clipboard_get', no_clipboard):
+                app = StudioApp(_sandbox.app_args())
+                try:
+                    app.withdraw()
+                    self.assertEqual(app.manual_button.cget('text'), _sandbox.en_t('settings.about.manual'))
+                    with mock.patch.object(ui_settings.os, 'startfile', create=True) as startfile:
+                        app.manual_button.invoke()
+                    startfile.assert_called_once_with(paths.manual_path('en'))
+                    self.assertEqual(paths.manual_path('en'), _sandbox.ROOT / 'Manual.txt')
                 finally:
                     app.destroy()
 

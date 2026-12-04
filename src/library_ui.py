@@ -1,17 +1,17 @@
-"""Task recovery, incremental subscriptions, and source archive UI (mixin LibraryUI; 1.6.0 WP5).
+"""Task recovery, incremental subscriptions, and source archive UI (mixin LibraryUI; 1.6.0).
 
-(2.0.0 S4, library.md / subscriptions.md) The library page: the title and the view switch (History |
+(2.0.0) The library page: the title and the view switch (History |
 Subscriptions | Archive) in the page header, one notice bar for the library file, and one view at a time;
 each view is a toolbar (search or nothing on the left, its actions and its '⋯' on the right) above its
 table.  Every action of a view has a visible control (a button or the view's '⋯'); the right click of a
 table mirrors the same menu (``*_menu_items``).  Every colour, font and widget comes from ui_theme.  Never
 import studio here at module level.
 
-(1.7.0) Every shown text through i18n (I18N.md 8); stored texts (job titles, subscription errors,
-reasons) keep their canonical Chinese form (1.7.0 showed them via i18n.localize, I18N.md 9.3);
+(1.7.0) Every shown text through i18n; stored texts (job titles, subscription errors,
+reasons) keep their canonical Chinese form (1.7.0 showed them via i18n.localize);
 the tab ids, the interval labels of the Tk variable and the job statuses keep their 1.6.0 values.
 
-(1.8.0, MESSAGES.md 6) The library returns decoded records: app texts are messages, user data is
+(1.8.0) The library returns decoded records: app texts are messages, user data is
 raw; the page shows them with messages.show / messages.error_text, so no key-prefix list is left.
 """
 from collections import deque
@@ -41,11 +41,11 @@ import urls as urltools
 STATES = ('running', 'completed', 'partial', 'interrupted')      # the stored job statuses
 RESUME_POLL = 100     # ms between the checks that hand the other formats of resumed links to the run
 RETRY_BACKOFF = 900     # s: an automatic check that could not start waits at least this long (or its interval)
-# (1.7.0 U1) Another program holds library.sqlite3: the window never waits for it (library.py
+# (1.7.0) Another program holds library.sqlite3: the window never waits for it (library.py
 # gives up after about 0.15 s on the window's thread); it says so calmly, writes what must not be
 # lost later (HistoryWriter) and looks again every LIBRARY_RETRY_MS.
 LIBRARY_RETRY_MS = 2000
-# (1.7.0 U2) The history list: the newest HISTORY_PAGE jobs, more on request, a search the database runs.
+# (1.7.0) The history list: the newest HISTORY_PAGE jobs, more on request, a search the database runs.
 HISTORY_SEARCH_MS = 250         # typing pause before the search runs
 
 # The library tab ids (used by snapshot_ui and compared by studio.focus_page): codes, never shown;
@@ -63,7 +63,7 @@ def text_width(parent, text, role='caption'):
 
 
 def cell_width(parent, texts, width=0):
-    """(final fix round 1, ENV-3 / ENV-4; I18N.md 10.1) The logical width of a fixed column whose cells
+    """The logical width of a fixed column whose cells
     show one of ``texts`` (the labels of a group): max(``width``, the widest text as AppTable's cut
     measures it + the room a cell keeps beside its text (ui_theme.cell_spare) + 1 px for the rounding
     of scaled widths), so no label of the group is cut with '…'."""
@@ -74,14 +74,14 @@ def cell_width(parent, texts, width=0):
 
 
 def columns(parent, specs):
-    """(1.7.0, I18N.md 10.1) Table columns (key, heading, width, stretch) whose width is at least
+    """(1.7.0) Table columns (key, heading, width, stretch) whose width is at least
     the heading text + 24 px, so a heading is never cut (the 1.6.0 width when that is wider)."""
     return [(key, heading, max(width, text_width(parent, heading) + 24), stretch)
             for key, heading, width, stretch in specs]
 
 
 class PendingJob:
-    """(1.7.0 U1) A history job whose record waits in the HistoryWriter (the library was locked).
+    """(1.7.0) A history job whose record waits in the HistoryWriter (the library was locked).
     ``id`` is the record id once it is written; ``lost`` when it could not be written at all."""
     __slots__ = ('id', 'lost')
 
@@ -107,7 +107,7 @@ def require_job(job):
     return found
 
 
-# (1.7.0 fix round 1) How long the window's thread repeats a history write that met a lock before
+# (1.7.0) How long the window's thread repeats a history write that met a lock before
 # the HistoryWriter takes it over (library.ui_wait): one try against another program's lock costs
 # about 30 ms, so this is one try; a quick collision with this program's own short transaction
 # returns at once and gets one repeat after library.UI_PAUSE.
@@ -115,7 +115,7 @@ UI_WRITE_WAIT = 0.03
 
 
 class HistoryWriter:
-    """(1.7.0 U1) Writes the history must not lose (a new job record, links added with 加入队列,
+    """(1.7.0) Writes the history must not lose (a new job record, links added with 加入队列,
     the events of a job whose record waits, subscription bookkeeping) when the library is locked.
 
     ``run(task)`` calls ``task()`` at once on the calling thread, unless earlier writes still wait
@@ -151,7 +151,7 @@ class HistoryWriter:
         if queued:
             return False
         try:
-            # (1.7.0 fix round 1) A busy result is deferred anyway: on the window's thread the
+            # (1.7.0) A busy result is deferred anyway: on the window's thread the
             # write is not repeated for the full UI_WAIT (one try plus at most one quick repeat,
             # enough for this program's own short transactions).
             with ui_wait(UI_WRITE_WAIT):
@@ -215,7 +215,7 @@ class HistoryWriter:
 
 class _QueuedIndex:
     """The library as Archive sees it on the window's thread: archive_index goes through the
-    HistoryWriter, so a locked library never loses an archive entry (1.7.0 U1)."""
+    HistoryWriter, so a locked library never loses an archive entry (1.7.0)."""
 
     def __init__(self, library, writer):
         self._library, self._writer = library, writer
@@ -242,7 +242,7 @@ def pin_rows(table, rows):
 
 
 def capped_links(pages):
-    """(1.7.0 U3) The links of stored pages as the collect page keeps them during a run: the first
+    """(1.7.0) The links of stored pages as the collect page keeps them during a run: the first
     MAX_LINKS distinct links in page order (collection_ui's collect_page handler); the record in
     the history keeps every page whole."""
     links = {}
@@ -259,10 +259,10 @@ def clock(stamp):
 
 
 def history_title(row):
-    """The name of a job in the history list (2.0.0, S2-DESIGN.md 1.2): library.title_parts in the
+    """The name of a job in the history list (2.0.0): library.title_parts in the
     running language.  The title column holds the media's or the owner's own text, shown as it is; a
-    download job without one is named after its first link, like the task rows (polish
-    ui-daily-flow-6); a subscription's job is '订阅：<name>'."""
+    download job without one is named after its first link, like the task rows;
+    a subscription's job is '订阅：<name>'."""
     parts = title_parts(row)
     form, text = parts[0], parts[1]
     if form == 'subscription':
@@ -280,7 +280,7 @@ def history_title(row):
 def history_status(row):
     """The status word of a job in the history list (the stored status string is never changed).
     A download job that ended without a single successful download is stored as 'partial'; the list
-    says what the download page said (polish ui-daily-flow-6)."""
+    says what the download page said."""
     data = row.get('data') if isinstance(row.get('data'), dict) else {}
     if row.get('kind') == 'download' and row.get('status') == 'partial' and not data.get('done'):
         return i18n.t('common.unfinished')
@@ -295,7 +295,7 @@ def history_row(row):
 
 
 def subscription_row(row, checking=False, now=None):
-    """(2.0.0 S4, subscriptions.md 6.3) The four cells of a subscription: its name (the app's default name in
+    """(2.0.0) The four cells of a subscription: its name (the app's default name in
     the running language), the schedule word, the last success and the new count.  The schedule word says
     why a subscription is not checked yet: Checking (its check runs or waits for the library), Paused, Due
     (its time has come; the window is busy or the check backs off), else the label of the stored seconds."""
@@ -313,7 +313,7 @@ def subscription_row(row, checking=False, now=None):
 def resume_plan(entries):
     """Split the downloads of a job (library.job_downloads) that are not done into the first one of
     each link, in job order (they start as one job), and the rest: the same links in other formats,
-    which join that job's queue once it runs (review-e2e-4)."""
+    which join that job's queue once it runs."""
     first, rest, seen = [], [], set()
     for entry in entries:
         if entry.get('done'):
@@ -328,18 +328,18 @@ def resume_plan(entries):
 
 class LibraryUI:
     def init_library(self, settings):
-        # robust-6: the history is optional.  open_library() falls back to a throw-away database and
+        # The history is optional.  open_library() falls back to a throw-away database and
         # says so; the warning is logged here and shown above the tabs of the library page.
         path = Path(self.output.get()) / 'test-library.sqlite3' if self.smoke_mode else None
-        set_ui_thread()         # (1.7.0 U1) this thread never waits long for a lock (library.py)
+        set_ui_thread()         # (1.7.0) this thread never waits long for a lock (library.py)
         self.history_writer = HistoryWriter()
-        self.library_waiting = False            # (U1) a read or write met a lock; the notice is up
+        self.library_waiting = False            # a read or write met a lock; the notice is up
         self.library_busy_logged = False
         self.library_busy_count = 0
         self.library_watch_after = None
-        self.collect_pending = None             # (U1) a collection start that waits for the library
+        self.collect_pending = None             # a collection start that waits for the library
         self.collect_retry_after = None
-        self.history_search = tk.StringVar()    # (U2)
+        self.history_search = tk.StringVar()
         self.history_limit = HISTORY_PAGE
         self.history_search_after = None
         self.library, self.library_warning = open_library(path)
@@ -352,7 +352,7 @@ class LibraryUI:
         self.library_problem = ''               # the history error shown in the warning strip ('' = none)
         self.download_job = None
         self.active_subscription = None
-        # (2.0.0 S4) archive_enabled, archive_root and the defaults of a new subscription (subscription_interval,
+        # (2.0.0) archive_enabled, archive_root and the defaults of a new subscription (subscription_interval,
         # subscription_media_only, subscription_first_new) are studio's persisted variables (the settings page).
         self.archive_search = tk.StringVar()
         self.library_warning_dismissed = False  # the open_library warning was closed with Got it
@@ -362,13 +362,13 @@ class LibraryUI:
         page = self.page('library', i18n.t('nav.library'))
         page.grid_columnconfigure(0, weight=1)
         page.grid_rowconfigure(2, weight=1)
-        # robust-6, PLAN 3-10: a library file that could not be read, is locked or was set aside is said on
+        # A library file that could not be read, is locked or was set aside is said on
         # one notice bar above the views (show_library_problem).
         self.library_notice = ui_theme.notice_bar(page, tone='warn')
         self.library_notice.grid(row=1, column=0, sticky='ew', pady=(0, ui_theme.GAP))
         self.library_notice.hide()
         # The view switch stands in the page header, right of the title.  A keyboard focus left in a view
-        # that is switched away from moves to the new view's table (final-fix-ui, polish-function-3); the
+        # that is switched away from moves to the new view's table; the
         # hidden views take no Tab focus (ui_theme.Tabs).  The tab ids are codes; the bar shows the labels.
         ids = [TAB_HISTORY, TAB_SUBSCRIPTIONS, TAB_ARCHIVE]
         self.library_tabs = ui_theme.tabs(page, ids, focus=lambda name: getattr(self, VIEW_TABLES.get(name, ''), None),
@@ -393,7 +393,7 @@ class LibraryUI:
     @staticmethod
     def table_actions(tree, action):
         """Double click on a row (not on the heading: that resizes columns) and Enter on the table run
-        ``action``, the row's most common "open" action (00-system 2.8)."""
+        ``action``, the row's most common "open" action."""
         def double(event):
             if tree.identify_region(event.x, event.y) == 'cell':
                 action()
@@ -417,7 +417,7 @@ class LibraryUI:
         tab.grid_columnconfigure(0, weight=1)
         tab.grid_rowconfigure(1, weight=1)
         bar = self.history_bar = self.toolbar(tab)
-        # (1.7.0 U2) The search runs in the database (title or link).
+        # (1.7.0) The search runs in the database (title or link).
         self.history_search_entry = ui_theme.entry(bar, textvariable=self.history_search,
                                                    placeholder=i18n.t('common.search'), width=280)
         self.history_search_entry.grid(row=0, column=0, sticky='w')
@@ -442,7 +442,7 @@ class LibraryUI:
         ui_theme.bind_menu(self.history_tree, self.history_menu_items)
         self.table_actions(self.history_tree, self.view_history)
         # Under the table: the selected job's details (one line, fit: the whole text in ui_theme.full_text; a
-        # wrapped line made the table jump) and Load more while more exist (1.7.0 U2).
+        # wrapped line made the table jump) and Load more while more exist (1.7.0).
         footer = self.history_footer = ctk.CTkFrame(tab, fg_color='transparent', corner_radius=0)
         footer.grid(row=2, column=0, sticky='ew', pady=(ui_theme.INLINE, 0))
         footer.grid_columnconfigure(0, weight=1)
@@ -461,7 +461,7 @@ class LibraryUI:
         self.history_empty.grid_remove()
 
     def build_subscription_tab(self, tab):
-        """(2.0.0 S4, subscriptions.md 2.3) Check now and ⋯ above the subscriptions; the new count, the reason
+        """(2.0.0) Check now and ⋯ above the subscriptions; the new count, the reason
         of a failed check and Add to downloads / Ignore above the new items.  New subscriptions are made on the
         collect page (Subscribe), their defaults on the settings page."""
         tab.grid_columnconfigure(0, weight=1)
@@ -474,8 +474,8 @@ class LibraryUI:
         self.subscription_check.grid(row=0, column=2, sticky='e')
         self.subscription_menu = ui_theme.menu_button(bar, self.subscription_menu_items)
         self.subscription_menu.grid(row=0, column=3, sticky='e', padx=(ui_theme.INLINE, 0))
-        # (final fix round 1, ENV-4) The Schedule column shows one schedule word: as wide as the widest of
-        # them needs (I18N.md 10.1 group-label rule).
+        # The Schedule column shows one schedule word: as wide as the widest of
+        # them needs.
         words = [i18n.label('interval', seconds) for seconds in settings.SCHEDULES] + [
             i18n.t('library.state.paused'), i18n.t('library.state.checking'), i18n.t('library.state.due')]
         self.subscription_tree = ui_theme.table(tab, columns(tab, [
@@ -498,7 +498,7 @@ class LibraryUI:
         self.subscription_note = ui_theme.label(pending, '', role='caption', text_color=ui_theme.DANGER, anchor='w')
         self.subscription_note.grid(row=0, column=1, sticky='ew', padx=(ui_theme.INLINE, ui_theme.PAD))
         ui_theme.fit(self.subscription_note, '')
-        # 00-system 2.6: the secondary Ignore, then Add to downloads (N) on the right edge.  The count in that
+        # The secondary Ignore, then Add to downloads (N) on the right edge.  The count in that
         # label changes; the width is that of a three-digit count, so Ignore never moves.
         ignore = i18n.t('common.ignore')
         self.pending_ignore = ui_theme.button(pending, ignore, self.ignore_pending, kind='ghost', state='disabled',
@@ -506,7 +506,7 @@ class LibraryUI:
         self.pending_ignore.grid(row=0, column=2, sticky='e')
         self.pending_queue = ui_theme.button(pending, self.add_text(0), self.queue_subscription, state='disabled',
                                              width=ui_theme.fitted_width(pending, self.add_text(999)))
-        # (final polish) its right edge is that of Check now above it: the '⋯' beside Check now sticks out alone
+        # Its right edge is that of Check now above it: the '⋯' beside Check now sticks out alone
         self.pending_queue.grid(row=0, column=3, sticky='e', padx=(ui_theme.INLINE, ui_theme.INLINE + ui_theme.CONTROL_H))
         self.pending_tree = ui_theme.table(tab, columns(tab, [('title', i18n.t('table.title'), 290, True),
                                                               ('url', i18n.t('table.link'), 420, True)]),
@@ -575,9 +575,9 @@ class LibraryUI:
             pass
 
     def refresh_library(self):
-        # robust-6: a locked or broken history must not stop the window (at start-up neither): the
+        # A locked or broken history must not stop the window (at start-up neither): the
         # error goes to the log and into the warning strip, and the next refresh tries again.
-        # (1.7.0 U1) A lock held by another program is no error: the lists stay as they are, the
+        # (1.7.0) A lock held by another program is no error: the lists stay as they are, the
         # strip says calmly that it is retried, and library_watch tries again by itself.
         busy_before = self.library_busy_count
         try:
@@ -604,8 +604,8 @@ class LibraryUI:
 
     def show_library_problem(self, text):
         """The notice bar above the views: ``text`` (a read error, warn) with Refresh; else the calm busy line
-        while the library is locked (1.7.0 U1; idle tone, no button: it goes by itself); else the warning of
-        open_library (a temporary library, a file set aside, PLAN 3-10) with Got it, until it is closed."""
+        while the library is locked (1.7.0; idle tone, no button: it goes by itself); else the warning of
+        open_library (a temporary library, a file set aside) with Got it, until it is closed."""
         if text and text != self.library_problem:
             self.append_log(text)       # once per new error, not at every refresh
         self.library_problem = text
@@ -630,7 +630,7 @@ class LibraryUI:
         self.library_warning_dismissed = True
         self.show_library_problem(self.library_problem)
 
-    # ------------------------------------------------------------ (1.7.0 U1) a locked library
+    # ------------------------------------------------------------ (1.7.0) a locked library
     def library_busy(self, error=None):
         """A history read or write met a lock held by another program: one log line, the calm
         notice on the download page and the strip of the library page, and a look again in
@@ -722,7 +722,7 @@ class LibraryUI:
             return pending.id
         return pending
 
-    # ------------------------------------------------------------ (1.7.0 U2) search and paging
+    # ------------------------------------------------------------ (1.7.0) search and paging
     def history_search_changed(self):
         ui_theme.cancel_after(self, self.history_search_after)
         try:
@@ -773,7 +773,7 @@ class LibraryUI:
             pass
 
     def archive_selection(self):
-        """(2.0.0 S4) Open folder follows the selection of the archive table, never the busy state (it only opens
+        """(2.0.0) Open folder follows the selection of the archive table, never the busy state (it only opens
         Explorer, as the download page's Open folder).  Called first by history_selection (so on every set_busy)
         and on every selection change of the table; never raises."""
         try:
@@ -785,7 +785,7 @@ class LibraryUI:
         """Details and Continue for the selected job; never raises (set_busy calls it).
 
         (1.8.1) First of all it sets the busy state of the subscription tools (subscription_tools), so no error
-        of the history widgets below can skip it.  (2.0.0 S4) Before that the archive view's own hook,
+        of the history widgets below can skip it.  (2.0.0) Before that the archive view's own hook,
         archive_selection.  The record read here is kept for history_menu_items (opening the menu reads nothing)."""
         self.archive_selection()
         self.subscription_tools()
@@ -797,7 +797,7 @@ class LibraryUI:
                 note = self.history_note_text(record)
             except Exception as error:
                 if is_busy(error):
-                    self.library_busy(error)        # (1.7.0 U1) read again by library_watch
+                    self.library_busy(error)        # (1.7.0) read again by library_watch
                 else:
                     applog.get('ui').exception('history record could not be read')
                 record, note = None, i18n.t('library.history.unreadable')
@@ -820,7 +820,7 @@ class LibraryUI:
         return record if selected and selected[0] == iid else None
 
     def history_menu_items(self):
-        """The history view's ⋯ and the right click of its table (00-system 2.10)."""
+        """The history view's ⋯ and the right click of its table."""
         record = self.history_record()
         usable = record is not None and not self.busy
         return [ui_theme.MenuItem(i18n.t('library.view_results'), self.view_history, enabled=usable),
@@ -834,11 +834,11 @@ class LibraryUI:
         """One line about a job: saved pages (collect jobs), successful downloads, the last error.
 
         A download job's error is the engine's English line; the note shows the short reason the
-        task row showed (SPEC 3.11; stored with the line, errors[-1]['reason']), else the reason
-        explain_error finds for it, never the raw line.  A download counts once per (link, format)
-        (review-e2e-4); a link counts once however many formats of it finished.
+        task row showed (stored with the line, errors[-1]['reason']), else the reason
+        explain_error finds for it, never the raw line.  A download counts once per (link, format);
+        a link counts once however many formats of it finished.
 
-        (2.0.0) The stored error and reason are messages or raw text (S2-DESIGN.md 1.2), shown in the
+        (2.0.0) The stored error and reason are messages or raw text, shown in the
         running language with messages.show.
         """
         data = record['data']
@@ -890,7 +890,7 @@ class LibraryUI:
 
     def library_job(self, job):
         """The record of a job the owner clicked; None (after a hint) when another program holds
-        the library (1.7.0 U1): the click is not repeated by itself."""
+        the library (1.7.0): the click is not repeated by itself."""
         try:
             return self.library.job(job)
         except sqlite3.OperationalError as error:
@@ -940,7 +940,7 @@ class LibraryUI:
             self.show_page('collect')
         else:
             raw = record['data']['options']
-            # Every download of the job, one per (link, format) (review-e2e-4): a link that was
+            # Every download of the job, one per (link, format): a link that was
             # added again in another format during the job is resumed in both formats.
             first, rest = resume_plan(job_downloads(record['data']))
             if not first:
@@ -982,7 +982,7 @@ class LibraryUI:
         if job:
             library = self.library
             for url, options in later:
-                # (1.7.0 U1) A locked library: written later, in this order (HistoryWriter).
+                # (1.7.0) A locked library: written later, in this order (HistoryWriter).
                 own = {url: options.to_dict()}
                 try:
                     self.history_write(lambda url=url, own=own: library.extend_job(require_job(job), [url], own))
@@ -1011,7 +1011,7 @@ class LibraryUI:
                 # else: this (link, format) is already part of the run
             if added:
                 self.append_log(i18n.t('log.resume.later', count=added))
-                self.totals_changed()       # header, window title and sidebar count them (final-e2e-ui-2)
+                self.totals_changed()       # header, window title and sidebar count them
             later = left
             if not later:
                 return
@@ -1040,8 +1040,8 @@ class LibraryUI:
                                  archive_contexts=self.collection_contexts(urls) if raw.get('archive_root') else {})
 
     def save_subscription(self):
-        """The collect page's Subscribe (its only entry, M6): a subscription of the current collect settings,
-        named after its first page (M5; ⋯ → Rename… names it), with the defaults of the settings page (M4)."""
+        """The collect page's Subscribe (its only entry): a subscription of the current collect settings,
+        named after its first page (⋯ → Rename… names it), with the defaults of the settings page."""
         if self.busy:
             return
         try:
@@ -1056,7 +1056,7 @@ class LibraryUI:
             except sqlite3.OperationalError as error:
                 if not is_busy(error):
                     raise
-                # (1.7.0 U1) Saved by the HistoryWriter once the library can be written; listed then.
+                # (1.7.0) Saved by the HistoryWriter once the library can be written; listed then.
                 request = self.subscription_requests.create(values)
                 self.history_writer.defer(lambda: self.subscription_requests.apply(request))
                 self.library_busy(error)
@@ -1095,7 +1095,7 @@ class LibraryUI:
 
     def fill_subscriptions(self, rows):
         """Fill the subscription table with ``rows`` (Library.subscriptions()); select the first row when none is
-        selected (the view always has a current subscription, subscriptions.md 6.1); with no subscription at all
+        selected (the view always has a current subscription); with no subscription at all
         the view is its empty state."""
         tree = self.subscription_tree
         tree.fill((row['id'], subscription_row(row, checking=self.subscription_checking(row['id']))) for row in rows)
@@ -1133,7 +1133,7 @@ class LibraryUI:
                 applog.get('ui').exception('the subscription rows could not be refreshed')
 
     def subscription_action(self, action):
-        """Run a subscription action; a locked library (1.7.0 U1) does nothing but the calm notice and the
+        """Run a subscription action; a locked library (1.7.0) does nothing but the calm notice and the
         one-line reason (the owner clicks again later)."""
         try:
             action()
@@ -1161,7 +1161,7 @@ class LibraryUI:
                   if n.isdigit() and int(n) < len(previous)}
         self.visible_pending = self.library.pending(row['id']) if row else []
         self.pending_tree.selection_remove(self.pending_tree.selection())
-        # "Nothing new" speaks of a subscription: no hint while none is selected (subscriptions.md 6.2).
+        # "Nothing new" speaks of a subscription: no hint while none is selected.
         self.pending_tree.set_empty(i18n.t('library.pending.empty') if row else '')
         self.pending_tree.fill((str(n), (messages.show(item['title']), item['url']))
                                for n, item in enumerate(self.visible_pending))
@@ -1189,7 +1189,7 @@ class LibraryUI:
             except sqlite3.OperationalError as error:
                 if not is_busy(error):
                     raise
-                self.library_busy(error)        # (1.7.0 U1)
+                self.library_busy(error)        # (1.7.0)
                 self.subscription_hint(i18n.t('library.busy_click'))
                 return
         if not row:
@@ -1203,7 +1203,7 @@ class LibraryUI:
             # name ('' for the untitled one); history_title shows '订阅：<name>'.
             self.launch_collection(options, title=row['name_text'], background=automatic, via='subscription')
             if automatic:
-                # robust-13: the download page says why it cannot start right now, the collect page
+                # The download page says why it cannot start right now, the collect page
                 # why its controls are disabled.
                 name = messages.show(row['name'])
                 self.hint_subscription_check(name)
@@ -1240,8 +1240,8 @@ class LibraryUI:
                         self.check_subscription(row, automatic=True)
                         break
         except Exception as error:
-            # One failing tick (a locked history, say) must not end the scheduled checks.  (1.7.0
-            # U1) A lock held by another program is not logged every 15 s: the next tick looks again.
+            # One failing tick (a locked history, say) must not end the scheduled checks.  (1.7.0)
+            # A lock held by another program is not logged every 15 s: the next tick looks again.
             if not is_busy(error):
                 applog.get('ui').exception('subscription tick failed')
         finally:
@@ -1253,7 +1253,7 @@ class LibraryUI:
                     pass        # the window is gone
 
     def subscription_menu_items(self):
-        """The subscription view's ⋯ and the right click of its table (subscriptions.md 4.2).  A locked library
+        """The subscription view's ⋯ and the right click of its table.  A locked library
         greys the row actions; Refresh stays."""
         try:
             row = self.selected_subscription()
@@ -1323,7 +1323,7 @@ class LibraryUI:
             self.queue_collected_items(items)
 
     def subscription_tools(self):
-        """(2.0.0 S4, subscriptions.md 7.3) Check now, Add to downloads and Ignore, computed here only from the
+        """(2.0.0) Check now, Add to downloads and Ignore, computed here only from the
         busy state and the selections; the one solid button follows the stage: Add to downloads while the
         selected subscription has new items, else Check now (with none selected it stays as it was).  set_busy -> history_selection calls this first,
         so do both tables' selection changes.  Never raises."""
@@ -1338,7 +1338,7 @@ class LibraryUI:
             text = self.add_text(picked)
             if self.pending_queue.cget('text') != text:
                 self.pending_queue.configure(text=text)
-            if has_row:     # (final polish) no subscription picked: the solid one stays where it was
+            if has_row:     # no subscription picked: the solid one stays where it was
                 self.subscription_check.set_kind('soft' if has_new else 'primary')
                 self.pending_queue.set_kind('primary' if has_new else 'soft')
         except (AttributeError, tk.TclError):
@@ -1443,7 +1443,7 @@ class LibraryUI:
         except sqlite3.OperationalError as error:
             if not is_busy(error):
                 raise
-            # (1.7.0 U1) A locked library never stops a download: the archive keeps the link as
+            # (1.7.0) A locked library never stops a download: the archive keeps the link as
             # its source, as for a link that was not collected.
             self.library_busy(error)
             self.append_log(i18n.t('log.archive.library_busy'))
@@ -1459,7 +1459,7 @@ class LibraryUI:
         try:
             if not self.archive_root.get().strip():
                 raise ValueError(i18n.t('error.archive_root_missing'))
-            index = _QueuedIndex(self.library, self.history_writer)       # (1.7.0 U1)
+            index = _QueuedIndex(self.library, self.history_writer)       # (1.7.0)
             archive = Archive(self.archive_root.get(), index, log=self.append_log)
             for page in self.collected_pages:
                 archive.prepare(page['url'], dict(title=page['title'], source=page['url'], page=page))
@@ -1479,11 +1479,11 @@ class LibraryUI:
         except sqlite3.OperationalError as error:
             if not is_busy(error):
                 raise
-            self.library_busy(error)        # (1.7.0 U1) the list stays; library_watch reads it again
+            self.library_busy(error)        # (1.7.0) the list stays; library_watch reads it again
             return
         def searched(r):
-            # (final fix round 1, CR1-1) the shown title is searched too when it differs (English fallback title);
-            # (1.8.0, MESSAGES.md 6.2) the stored text through messages.zh, the shown one through show.
+            # the shown title is searched too when it differs (English fallback title);
+            # (1.8.0) the stored text through messages.zh, the shown one through show.
             stored, shown = messages.zh(r['title']), messages.show(r['title'])
             title = stored if shown == stored else stored + ' ' + shown
             return (title + ' ' + str(r.get('uploader', '')) + ' ' + r['source']).casefold()
@@ -1526,7 +1526,7 @@ class LibraryUI:
                 messagebox.showerror(i18n.t('dialog.open_failed'), messages.error_text(error), parent=self)
 
     def archive_menu_items(self):
-        """The archive view's ⋯ and the right click of its table (00-system 2.10)."""
+        """The archive view's ⋯ and the right click of its table."""
         picked = bool(self.archive_tree.selection())
         return [ui_theme.MenuItem(i18n.t('common.open_folder'), self.open_archive, enabled=picked),
                 ui_theme.MenuItem(i18n.t('library.archive.attach'), self.attach_transcript,
@@ -1544,7 +1544,7 @@ class LibraryUI:
         if source:
             try:
                 folder = Path(row['folder'])
-                index = _QueuedIndex(self.library, self.history_writer)       # (1.7.0 U1)
+                index = _QueuedIndex(self.library, self.history_writer)       # (1.7.0)
                 Archive(folder.parent.parent, index).attach(folder, source)
                 if index.deferred:
                     self.library_busy()

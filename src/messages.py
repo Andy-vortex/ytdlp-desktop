@@ -1,4 +1,4 @@
-"""Internal message keys (1.8.0, MESSAGES.md section 2).  Standard library + i18n only.
+"""Internal message keys (1.8.0).  Standard library + i18n only.
 
 A core text is a Message: a str whose value is byte for byte the 1.7.0 Chinese text and which
 carries its catalog key and parameters, so the UI can show it in the running language.  Raw marks
@@ -11,11 +11,11 @@ text the producer knows is not app text (titles from the source, engine output).
     message_of(error)               the Message an exception carries, else str(error)
     show(value) / error_text(error) the text in the running language (never raises)
     zh(value)                       the plain zh text
-    to_json / from_json / read_slots / write_slots   the format-2 store (2.0.0, S2-DESIGN.md 1.1;
+    to_json / from_json / read_slots / write_slots   the format-2 store (2.0.0;
                                     library and unfinished only)
-    wire / unwire                   the collector IPC form (2.8; 2.0.0: {"$m": {"k", "p"}})
+    wire / unwire                   the collector IPC form (docs/DATA.md section 7; 2.0.0: {"$m": {"k", "p"}})
 
-(2.0.0, S2 P4) The 1.8.x store codec (decode / decode_columns / encode), Value and a message's
+(2.0.0) The 1.8.x store codec (decode / decode_columns / encode), Value and a message's
 origin / entry are gone: 2.0.0 does not read the stores of older versions.
 
 (2.0.1) i18n.t shows a message param (or an exception that carries one) in the language of the call
@@ -54,7 +54,7 @@ def _plain(text) -> str:
 
 
 class Message(str):
-    """An app text: the 1.7.0 zh text as its value, plus key and params (2.1)."""
+    """An app text: the 1.7.0 zh text as its value, plus key and params."""
 
     __slots__ = ('key', '_params')
 
@@ -177,7 +177,7 @@ def clauses(parts):
 
 
 def cut(value, n):
-    """value[:n] keeping the type: a Message keeps key / params (en shows it whole, D12)."""
+    """value[:n] keeping the type: a Message keeps key / params (en shows it whole)."""
     if not isinstance(value, str):
         return value
     text = _plain(value)
@@ -248,8 +248,8 @@ def _render(value, language) -> str:
     if value is None:
         return ''
     if language == 'zh':
-        # (2.6) zh: the value's own text, str(value) for anything else (a list too: 1.7.0's
-        # localize returned str(text) for a non-str; final review, ZH-2)
+        # zh: the value's own text, str(value) for anything else (a list too: 1.7.0's
+        # localize returned str(text) for a non-str)
         return zh(value)
     if isinstance(value, str):
         if isinstance(value, Message):
@@ -289,7 +289,7 @@ def error_text(error) -> str:
 
 # ------------------------------------------------------------------------------- format-2 store
 #
-# (2.0.0, S2-DESIGN.md 1.1) The JSON form of a text in a format-2 record: a program text is
+# (2.0.0) The JSON form of a text in a format-2 record: a program text is
 # {"k": key, "p": {name: param}} ("p" left out when empty), any other text a plain string ('' for
 # none).  A param is an int, a float, a plain string or such a message; the parts of common.clauses
 # are a list.  Only the known text positions of a record ("slots") are read this way: a dict
@@ -454,7 +454,7 @@ def write_slots(record, slots):
 # ------------------------------------------------------------------------------- collector IPC
 
 def wire(value):
-    """The JSON form of a value for the collector's request.events (2.8; 2.0.0, S2-DESIGN.md 1.6): a
+    """The JSON form of a value for the collector's request.events (2.0.0; docs/DATA.md section 7): a
     Message with a key is {"$m": {"k": key, "p": {name: wire(param)}}} ("p" left out when empty);
     dicts, lists and tuples are walked; any other value (a Raw or other text: its plain text) as it is."""
     if isinstance(value, Message) and value.key is not None:

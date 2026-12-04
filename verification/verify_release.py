@@ -10,7 +10,8 @@ check and cannot pass on stale evidence:
      the manifest; manifest.json, licenses, the patchright node.exe and PIL's FreeType module are present; (2.0.5)
      THIRD-PARTY.txt beside the exe covers the package (check_third_party: yt-dlp, FFmpeg with its build tag, commit
      and GPL, Deno, Node.js, Python, Tcl/Tk and every collected Python package, each licence text it names exists,
-     every file below _internal\\vendor\\licenses is named); then every file of the stage is listed (relative path,
+     every file below _internal\\vendor\\licenses is named); (2.0.6) _internal\\docs holds 使用说明.txt and Manual.txt,
+     each byte for byte the repository's; then every file of the stage is listed (relative path,
      size, SHA-256) before the program first runs;
   2. --self-test twice: sandboxed (LOCALAPPDATA and YTDLP_DESKTOP_APP_DIR in a temp folder), then with only
      LOCALAPPDATA redirected, where app_dir must be the stage folder and state_dir must lie in the temp folder;
@@ -32,7 +33,8 @@ check and cannot pass on stale evidence:
   6. the stage must still match the list of step 1 file by file (the program's runs did not change it);
   7. writes build\\verify\\release-<version>.json with that list under "file_list" ({count, size, sha256 of the list,
      files}) and prints it without the per-file entries.  install_release.py checks the stage and its copy against
-     the list.
+     the list.  (2.0.6) It also holds tests_sha256; build.py derives from it the public record published with the
+     zip (build.public_record: no local paths, times in UTC).
 None of the old verification\\*.json reports is read.  Standard library only; no src import.  The helpers
 (self_test, download_smoke, gui_smoke, fixture_server, sandbox_environment) are also used by install_release.py.
 """
@@ -372,6 +374,10 @@ def file_list_differences(expected, actual) -> dict:
             'changed': sorted(path for path in set(before) & set(after) if before[path] != after[path])}
 
 
+# (2.0.6) the two manuals app.spec bundles into _internal\docs (paths.manual_path opens them)
+MANUALS = ('使用说明.txt', 'Manual.txt')
+
+
 def check_layout(stage: Path, source_manifest=ROOT / 'vendor' / 'manifest.json') -> dict:
     exe = stage / EXE_NAME
     internal = stage / '_internal'
@@ -412,6 +418,10 @@ def check_layout(stage: Path, source_manifest=ROOT / 'vendor' / 'manifest.json')
     check(not leftovers, 'download leftovers in _internal\\vendor: ' + ', '.join(leftovers))
     check((internal / 'patchright' / 'driver' / 'node.exe').is_file(), 'missing _internal\\patchright\\driver\\node.exe')
     check(any((internal / 'PIL').glob('_imagingft*.pyd')), 'missing _internal\\PIL\\_imagingft*.pyd (FreeType)')
+    for name in MANUALS:        # (2.0.6) the manuals Settings → About opens, byte for byte the repository's
+        manual = internal / 'docs' / name
+        check(manual.is_file(), f'missing _internal\\docs\\{name}')
+        check(manual.read_bytes() == (ROOT / name).read_bytes(), f'_internal\\docs\\{name} differs from {name}')
     entries = check_third_party(stage, manifest)
     return {'yt-dlp': entry.get('version'), 'yt-dlp_sha256': engine_hash, 'vendor_bin': expected_bin,
             'third_party': len(entries)}
@@ -570,7 +580,7 @@ def check_evidence(stage: Path, run_tests, source_report=None, exe_report=None, 
     check(record.get('build_inputs_sha256') == inputs_digest,
           'build.json: build inputs changed or were not recorded; run build.py again')
     return {'report': source, 'exe_report': exe, 'record': record, 'sources': sources, 'exe_hash': exe_hash,
-            'build_inputs': inputs_digest}
+            'build_inputs': inputs_digest, 'tests_digest': tests_digest}
 
 
 def load_run_tests():
@@ -649,6 +659,9 @@ def main(argv=None) -> int:
             'folder': {'path': str(stage), 'size': size, 'files': count},
             'source_sha256': evidence['sources'], 'built': evidence['record'].get('built'),
             'build_inputs_sha256': evidence['build_inputs'],
+            # (2.0.6) the tests both reports ran (checked in step 5); build.public_record copies it into the record
+            # for the GitHub release, so others can match the tests of the tag as well as the sources
+            'tests_sha256': evidence['tests_digest'],
             'components': components, 'yt-dlp_bundled_sha256': layout['yt-dlp_sha256'],
             'time_to_window': gui['time_to_window'], 'self_test_seconds': sandboxed['_seconds'],
             'download_smoke': smoke,

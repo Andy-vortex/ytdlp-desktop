@@ -82,7 +82,7 @@ def main():
     import ui_theme
     ui_theme.enable_dpi_awareness()
     if not arguments.smoke_url:
-        # (WP7) the stored 外观 choice; settings.load() turns an absent or invalid value into 'light'.
+        # the stored 外观 choice; settings.load() turns an absent or invalid value into 'light'.
         # Smoke mode stays light (StudioApp's default).
         import settings
         prefs = settings.load()

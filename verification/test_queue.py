@@ -451,6 +451,70 @@ class EnqueueTests(QueueCase):
         self.assertEqual(set(queued[0]['overrides']), {A})
         self.assertEqual(queued[0]['overrides'][A]['mode'], formats.MODES[3])
 
+    def test_a_withdrawn_link_is_skipped_and_can_be_queued_again_as_a_new_item(self):
+        """(F1) withdraw() takes a waiting link out; enqueue() takes the same link again as a new item
+        (a new index, after the others); the withdrawn item keeps its number and gets no event."""
+        answers = {}
+
+        def first(runner, command, index, total, files):
+            answers['withdrawn'] = runner.withdraw(2, B)
+            answers['again'] = runner.enqueue([B])
+            answers['twice'] = runner.enqueue([B])
+            return 0, False, None
+
+        runner = self.run_queue([A, B, C], [first, ok, ok])
+        self.assertEqual(answers, {'withdrawn': True, 'again': [B], 'twice': []})
+        self.assertEqual(self.started(), [A, C, B])
+        self.assertEqual([value['index'] for value in self.of('item')], [1, 3, 4])
+        self.assertEqual([value['index'] for value in self.of('item_done')], [1, 3, 4])
+        self.assertEqual([(item.index, item.url, item.state) for item in runner.items],
+                         [(1, A, 'done'), (2, B, 'removed'), (3, C, 'done'), (4, B, 'done')])
+        self.assertEqual((self.done()['success'], self.done()['pending_urls'], self.done()['failed']), (3, [], 0))
+        self.assertEqual(self.stored(), {})
+
+    def test_withdraw_takes_out_only_the_link_it_names(self):
+        """(2.0.6) A second spelling of the first link is merged, so item 2 is the third link: withdraw(2) for the
+        merged spelling takes out nothing; for the third link it takes out that link."""
+        alias = 'https://youtu.be/AAA'
+        self.assertEqual(engine.queue_links([Y1, alias, C], self.options), ([Y1, C], [alias]))
+        answers = {}
+
+        def first(runner, command, index, total, files):
+            answers['alias'] = runner.withdraw(2, alias)
+            answers['state'] = runner.items[1].state
+            answers['own'] = runner.withdraw(2, C)
+            return 0, False, None
+
+        runner = self.run_queue([Y1, alias, C], [first])
+        self.assertEqual(answers, {'alias': False, 'state': 'pending', 'own': True})
+        self.assertEqual([(item.index, item.url, item.state) for item in runner.items], [(1, Y1, 'done'), (2, C, 'removed')])
+        self.assertEqual(self.logs(), [zh_t('core.engine.duplicate_merged', url=alias)])
+
+    def test_withdraw_and_next_never_both_take_a_link(self):
+        """(F1) withdraw() and _next() decide under queue_lock: of a pending link exactly one of them wins."""
+        for attempt in range(200):
+            runner = engine.Runner(lambda kind, value: None)
+            runner.items = [engine.QueueItem(1, A, self.options)]
+            runner.opened = True
+            outcome = {}
+            barrier = threading.Barrier(2)
+
+            def take():
+                barrier.wait()
+                outcome['next'] = runner._next()
+
+            def withdraw():
+                barrier.wait()
+                outcome['withdraw'] = runner.withdraw(1, A)
+            threads = [threading.Thread(target=take), threading.Thread(target=withdraw)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(5)
+            taken = outcome['next'] is not None
+            self.assertNotEqual(taken, outcome['withdraw'], f'attempt {attempt}: exactly one side wins')
+            self.assertEqual(runner.items[0].state, 'active' if taken else 'removed')
+
     def test_a_link_that_failed_can_be_queued_again_and_gets_a_new_index(self):
         answers = []
 

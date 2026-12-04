@@ -1,4 +1,4 @@
-"""Build, stage and gate the release (1.6.0 WP6).
+"""Build, stage and gate the release (1.6.0).
 
     python -B build.py [--skip-tests]
 
@@ -25,7 +25,10 @@ One entry point that never downloads anything:
      takes the two reports together;
   6. (2.0.5) build/ytdlp-desktop-<version>-win64.zip (the folder YT-DLP下载器 with exactly the files of the release
      record, UTF-8 names, sorted, one timestamp) and its .sha256; refused when a file holds this machine's user name,
-     user folder or git e-mail.
+     user folder or git e-mail; (2.0.6) and build/ytdlp-desktop-<version>-win64.release.json, the gate's record as
+     it can be published with the zip (public_record: no local paths, times in UTC, tests_sha256), refused on the
+     same privacy check or when it would hold an absolute path or a local time (checked before the zip is written,
+     so a refused record leaves no zip).
 Everything this script writes stays under build/.  Child processes (tests, PyInstaller, the gate) are started with
 the interpreter that runs this script (sys.executable), so the script works in the source tree (where .venv sits
 beside it) and in a copy of the tree without .venv alike.
@@ -470,9 +473,10 @@ def third_party_text(app_version: str, manifest: list, licence_files: list, runt
         f'{APP_NAME} itself is under the MIT License: {PROJECT}',
         'It ships the programs and libraries below; each keeps its own license. "License text" names the file that',
         'holds it, relative to this folder. The last section lists every Python package the program is built from;',
-        'a few of them are build tools only and are not in this package.',
+        'some of them are not in this package: the build tools, and a few packages that are installed with the',
+        'dependencies but that the program never imports.',
         '本程序（MIT 许可证）随附下列第三方程序和库，各自遵循自己的许可证。"License text" 是许可文本所在的文件，路径相对本文件夹。',
-        '最后一节列出构建本程序所用的全部 Python 包，其中少数只是构建工具，不在本包里。',
+        '最后一节列出构建本程序所用的全部 Python 包，其中有几个不在本包里：构建工具，以及安装依赖时一并装上、但程序从不导入的少数包。',
         '',
         'FFmpeg in this package is a GPL build (GPL-3.0-or-later). Its entry says where its source and build scripts are.',
         '本包里的 FFmpeg 是 GPL 构建（GPL-3.0-or-later），源码和构建脚本的位置见 FFmpeg 一条。',
@@ -737,6 +741,89 @@ def write_zip(stage: Path, files: list, destination: Path, stamp: tuple, needles
     return digest
 
 
+# ------------------------------------------------------------------ (2.0.6) the public record beside the zip
+
+ABSOLUTE_PATH = re.compile(r'(?<![A-Za-z])[A-Za-z]:[\\/]|^\\\\')
+LOCAL_TIME = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?[+-]\d\d:\d\d')
+
+
+def public_record_path(version: str) -> Path:
+    return BUILD / f'ytdlp-desktop-{version}-win64.release.json'
+
+
+def utc(stamp):
+    """'2026-11-27T21:30:45-08:00' -> '2026-11-28T05:30:45Z' (None stays None)."""
+    if stamp is None:
+        return None
+    moment = datetime.datetime.fromisoformat(stamp)
+    if moment.tzinfo is None:
+        raise BuildError(f'the time {stamp!r} of the release record has no offset; it cannot be given in UTC')
+    return moment.astimezone(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def public_record(release: dict) -> dict:
+    """The release record of the gate (build/verify/release-<version>.json) as it can be published with the zip:
+    the same facts without the two local paths (exe and folder by name only), every time in UTC, and tests_sha256.
+    No commit: the build happens before the commit; the tag is matched by source_sha256 and tests_sha256."""
+    if not re.fullmatch(r'[0-9a-f]{64}', str(release.get('tests_sha256'))):
+        raise BuildError('the release record has no tests_sha256; run the gate (build.py) again')
+    exe, folder = release['exe'], release['folder']
+    return {
+        'status': release['status'], 'version': release['version'],
+        'exe': {'name': f'{APP_NAME}.exe', 'size': exe['size'], 'sha256': exe['sha256']},
+        'folder': {'name': APP_NAME, 'size': folder['size'], 'files': folder['files']},
+        'source_sha256': release['source_sha256'], 'tests_sha256': release['tests_sha256'],
+        'build_inputs_sha256': release['build_inputs_sha256'], 'built': utc(release.get('built')),
+        'components': release['components'], 'yt-dlp_bundled_sha256': release['yt-dlp_bundled_sha256'],
+        'time_to_window': release.get('time_to_window'), 'self_test_seconds': release.get('self_test_seconds'),
+        'download_smoke': release['download_smoke'], 'tests': release['tests'], 'skipped': release['skipped'],
+        'tiers': release['tiers'],
+        'report': {key: utc((release.get('report') or {}).get(key)) for key in ('started', 'finished')},
+        'exe_report': {key: utc((release.get('exe_report') or {}).get(key)) for key in ('started', 'finished')},
+        'timestamp': utc(release.get('timestamp')),
+        'file_list': release['file_list'],
+    }
+
+
+def write_public_record(release: dict, destination: Path, needles=()) -> Path:
+    """Step 6 (2.0.6): ``destination`` = public_record(release) as UTF-8 JSON with LF, written only when no string
+    in it looks like an absolute path or a local time and no privacy needle (the ones of the zip) is in it."""
+    data = public_record_data(release, needles)
+    temporary = destination.with_name(destination.name + '.part')
+    temporary.write_bytes(data)
+    os.replace(temporary, destination)
+    return destination
+
+
+def public_record_data(release: dict, needles=()) -> bytes:
+    """The bytes write_public_record writes, or the BuildError it raises; writes nothing.  main() calls it before
+    write_zip too (2.0.6), so that a record that would be refused leaves no zip behind."""
+    record = public_record(release)
+    strings = []
+
+    def walk(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                walk(key)
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+        elif isinstance(value, str):
+            strings.append(value)
+    walk(record)
+    data = (json.dumps(record, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+    if any(needle in data.lower() for needle in needles):
+        raise BuildError('the public release record holds this machine\'s user name, user folder or git e-mail, so '
+                         'it must not be published')
+    paths = [text for text in strings if ABSOLUTE_PATH.search(text)]
+    times = [text for text in strings if LOCAL_TIME.search(text)]
+    if paths or times:
+        raise BuildError('the public release record would hold ' + ', '.join(
+            ([f'{len(paths)} absolute paths'] if paths else []) + ([f'{len(times)} local times'] if times else [])))
+    return data
+
+
 def main(argv=None) -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -796,9 +883,10 @@ def main(argv=None) -> int:
         if stale_record.exists():
             stale_record.unlink()
         package.mkdir(parents=True, exist_ok=True)
-        for old in (zip_path(version), zip_path(version).with_name(zip_path(version).name + '.sha256')):
+        for old in (zip_path(version), zip_path(version).with_name(zip_path(version).name + '.sha256'),
+                    public_record_path(version)):
             if old.exists():
-                old.unlink()                # a zip is only ever the one of the last passed gate
+                old.unlink()                # a zip (and its record) is only ever the one of the last passed gate
         shutil.copytree(dist, stage)
         if tree_size(stage) != tree_size(dist):
             raise BuildError('the staged folder differs from build/dist in file count or size')
@@ -834,9 +922,13 @@ def main(argv=None) -> int:
         archive = zip_path(version)
         if run_tests.build_inputs_sha256() != build_inputs:
             raise BuildError('build inputs changed after staging; build again')
-        digest = write_zip(stage, files, archive, zip_stamp(record['built']), privacy_needles())
+        needles = privacy_needles()
+        public_record_data(release, needles)            # (2.0.6) a record that would be refused stops before the zip
+        digest = write_zip(stage, files, archive, zip_stamp(record['built']), needles)
+        public = write_public_record(release, public_record_path(version), needles)
         timings['zip'] = round(time.monotonic() - clock, 1)
         say(f'zip {archive} ({archive.stat().st_size / 1e6:.1f} MB, {len(files)} files), sha256 {digest}')
+        say(f'public record {public} (no local paths, times in UTC; publish it with the zip)')
     except BuildError as error:
         say(f'FAILED: {error}')
         return 1
@@ -845,7 +937,7 @@ def main(argv=None) -> int:
         return 130
     timings['total'] = round(time.monotonic() - started, 1)
     say('timings (s): ' + ', '.join(f'{name} {value}' for name, value in timings.items()))
-    say(f'done: {BUILD / "verify" / f"release-{version}.json"}, {zip_path(version)}')
+    say(f'done: {BUILD / "verify" / f"release-{version}.json"}, {zip_path(version)}, {public_record_path(version)}')
     return 0
 
 

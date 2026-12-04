@@ -1,0 +1,291 @@
+YT-DLP Downloader manual
+
+
+Getting started
+
+The program is a folder: keep YT-DLP下载器.exe ("YT-DLP Downloader"; the file name is always Chinese) next to the _internal folder. Do not copy or move the exe on its own.
+Unzip the zip from GitHub Releases first, and put it where you can write (Desktop or Downloads, not Program Files).
+Double-click YT-DLP下载器.exe to start. The program is not code-signed: on the first start Windows may say "Windows protected your PC": click "More info", then "Run anyway". Double-clicking it again while it is open brings the window to the front.
+For a shortcut: right-click the exe, "Send to → Desktop (create shortcut)".
+
+
+Five pages (Ctrl+1 to Ctrl+5)
+
+Downloads   Paste links, pick a format and folder, start downloading; retry unfinished.
+Collect     Find audio and video links in web pages and add the ones you want to downloads; save the collect settings as a subscription.
+Library     Three views: History, Subscriptions, Archive.
+Log         Records of downloads, collection and updates. "All / Errors" switches to errors only; "Copy" copies all records; "⋯" also has Open log file and Clear view.
+Settings    Engine, Downloads, New subscriptions, Network, Interface, About. Changes are saved at once.
+
+The program status is at the bottom left: Ready, Downloading, Collecting, Updating, Waiting mm:ss, On hold.
+When yt-dlp has a new version, "Update available" appears; click it to go to the Engine group of Settings.
+Less common actions are in "⋯" menus; right-clicking a table, the link box on Downloads, the log or a selected task row opens the same menu.
+An empty page has a button for the next step in the middle: "Paste" on Downloads, "Go to Collect" in Library → Subscriptions, "Go to Settings" in Library → Archive (when Archive downloads is off).
+
+
+Downloading links
+
+1. Copy a link and go back to the window. When the clipboard has a new link a prompt appears; click "Add".
+   You can also paste into the link box (Ctrl+V). Share text from apps can be pasted as it is; the program finds the links in it.
+2. Pick a format. Video formats also have a resolution and "Subtitles" (Chinese or English subtitles are embedded in the video when there are any; no separate subtitle file is kept, and subtitles the site generates automatically are not fetched).
+3. To change the folder, click the folder button.
+4. Click "Start download" (Ctrl+Enter in the link box). The links move to the task list below; within 10 seconds "Restore links" puts them back.
+5. While a download runs, the button becomes "Add to queue": paste more links and click it; they go to the end. The same video in the same format is not added twice.
+
+The link box "⋯": Paste, Import TXT… (Ctrl+O), Select all, Clear. After Clear, Ctrl+Z undoes it.
+TXT files may be UTF-8, UTF-16 or GB18030; lines starting with #, ; or ] are ignored; at most 5 MB.
+
+Playlists
+- Without "Whole playlist" only the current item is downloaded; a pure playlist, search results or a channel link gets only its first item.
+- With it ticked the whole list is downloaded. YouTube auto mixes (lists starting with RD) always get only the current track.
+
+Formats
+Original audio · source codec, M4A · native AAC, MP3 · 320 kbps, FLAC · 24-bit, WAV · 32-bit float,
+MP4 · H.264 (compatibility first), MKV · source quality.
+Audio on websites is almost always lossy. Converting it to FLAC or WAV does not make it sound better, and the file gets much larger;
+to keep the audio as it is, choose "Original audio · source codec".
+
+
+Task list
+
+Select a row; the "⋯" at the right of the row: Play, Show in folder, Copy link, Show reason, Retry ("Download anyway" on a row that was downloaded before), Remove.
+"Done · no new file": the engine finished normally, but this time it saved no new file.
+While a download runs, a row that has not started yet can also be taken out with "⋯ → Remove": the row shows "Removed", is not downloaded and does not stay in Unfinished.
+The row that is downloading cannot be removed; it can only be stopped with "Stop". After the task ends, a "Removed" row can be removed with "Remove".
+A removed link stays in the task's History record: when the task does not end as "Completed" (for example another link failed, or the task was stopped or interrupted), "Continue" in History downloads it again together with the other links not yet successful.
+When a whole playlist (or a search or channel link) has items that fail after some files were saved, the row still shows "Failed",
+and its detail says "Files saved: N · reason". "Retry" skips the items already in the save folder and downloads only the missing ones.
+Double-click a finished row to play it. Ctrl+E shows the last saved file in its folder; F4 opens the folder.
+"Stop" ends the whole download and also interrupts a wait. Downloaded parts are kept and can be resumed next time.
+Closing the window while a task runs asks first whether to stop it.
+
+Downloaded before
+"Skip downloaded before" is on by default: when the same video was downloaded in the same format and the file is still where it was, it is not downloaded again, and the row shows "Downloaded before".
+To download it once more: "⋯ → Download anyway" on that row, or turn off "Skip downloaded before" in Settings. A file that was deleted or moved away is downloaded again.
+"Download anyway" starts a new attempt. If it is then stopped or fails, you can continue this attempt from the Unfinished list or from History.
+
+
+File names
+
+Settings → Downloads → File naming: Title (default), Clean title, Title [video ID].
+Clean title is for audio only: it removes decorations such as 【】「」『』# after "Artist - Song".
+With "Whole playlist" ticked or "Archive downloads" on, file names always carry [video ID], and running the same list again skips the items already there.
+When a video keeps its ID, the file name also names the requested format and resolution, for example "Title [mp4-1080p] [video ID].mp4".
+1080p is the requested upper limit; the actual quality depends on the source. After switching format or resolution, the earlier finished files are kept. When an old video has no record of its format and resolution, the program may download it once more.
+Files with the same name are never overwritten; the new file name gets " (2)", " (3)" … added.
+When the folder already has a file of this item in the chosen format, the item is skipped before downloading and the file is left alone. This rule always applies, whether "Skip downloaded before" is on or not.
+"Write tags" writes the title, artist and source link. "Embed cover" is not used for WAV (WAV cannot hold a cover).
+Temporary files usually go to the work folder and do not appear in the download folder. Exceptions: Whole playlist, Archive downloads, naming "Title [video ID]",
+or a download folder on a different drive from both the program and the work folder: then the temporary files stay in the download folder and are deleted when done.
+Resume parts are kept for 7 days; retrying the same item within 7 days continues the download.
+New video parts resume by format and resolution. Video parts without that record, left by older versions, stay where they are; a new request fetches from the source again.
+
+
+Download pauses and rate limits
+
+Steady mode (on by default): a random wait of 10–20 seconds between two downloads, also between the items of a "Whole playlist".
+The wait counts from the end of the last successful download; when that was more than 20 seconds ago, or this is the first download since the program opened, there is no wait.
+Turning Steady mode off removes only this wait; error retries and the rate-limit protection stay.
+Network, fragment and parsing errors are retried automatically, up to 5 times.
+When a site answers HTTP 429 (Too Many Requests), the whole queue pauses: first 5 minutes, then 10, usually at most 15 minutes;
+when the site asks for longer, the site's time is used. The same link is tried at most 2 more times; if it still fails it is kept as unfinished, and after the cool-down the next link goes on.
+
+
+Unfinished
+
+Failed, stopped, not started and on-hold links all stay in the Unfinished list, also after the program restarts.
+"Retry unfinished (N)" (F5) retries them all; for a single one use "⋯ → Retry".
+The task area "⋯": Retry unfinished (N), Clear unfinished. Clearing asks first; downloaded files are not affected.
+Each entry remembers its own format, resolution and folder; proxy, cookies and Steady mode come from the current settings.
+When the same link in the same format later downloads successfully, it leaves the list by itself.
+
+
+Collecting web pages
+
+1. Paste page links into the link box on Collect, one per line, at most 20.
+2. Pick a mode. Start with "Static page"; use "Dynamic page" when the links or the text are loaded by JavaScript (needs Google Chrome installed on this computer).
+   Dynamic page can use "0 scrolls" to "5 scrolls" (default 0) to load more content; the program never clicks sign-in, captchas or "load more".
+3. Pages (1 page to 5 pages) is how many pages each web page may go through at most: only rel=next links on the same site are followed, never the whole site.
+4. "CSS scope" may be left empty; when filled (for example article or .video-list), links are looked for only inside that part.
+5. Click "Start collecting" (Ctrl+Enter in the link box). "Stop" keeps the results found so far.
+6. The results show only media links by default; switch the filter to "All links" to see all of them.
+7. Select the rows you want (Ctrl or Shift for several, Ctrl+A for all) and click "Add to downloads (N)".
+   The links go to the link box on Downloads and the window switches there; nothing starts by itself.
+The results "⋯": Add to downloads (N), Select all, Export links… (TXT), Save page text… (TXT or Markdown),
+Archive page text (stores it in the archive folder without downloading media).
+At most 2000 links are kept per collection. Collected does not mean downloadable: the sign-in state is not passed on to the download, and DRM-protected media is not decrypted.
+
+
+Subscriptions
+
+To create one: on Collect, fill in the page links, mode, pages and CSS scope, then click "Subscribe".
+The subscription is named after the first page link, the schedule and the two switches come from "Settings → New subscriptions", and after saving the window switches to "Library → Subscriptions".
+If the library file is in use, the program first keeps this request. Even if the window is closed, it is saved the next time the program opens and the library can be written.
+Rename with "⋯ → Rename…"; to change the pages or the scope, delete it and subscribe again.
+
+Defaults for new subscriptions (they affect only subscriptions created later)
+- Media links only: plain web page links do not count as new.
+- Include existing items: when off, the first successful check only sets a baseline; only what appears after it counts as new.
+- Schedule: Every 15 min, Hourly (default), Daily, Manual only.
+
+Using subscriptions
+In "Library → Subscriptions" select a subscription; its new items are listed below. Select some (Ctrl+A for all) and click "Add to downloads (N)"; click "Ignore" for the ones you do not want.
+New items stay until they download successfully or are ignored. Subscriptions never download by themselves.
+"Check now" checks once right away.
+The subscription "⋯": Check now, Pause ("Resume" on a paused subscription), Schedule (Every 15 min, Hourly, Daily, Manual only), Rename…, Refresh, Delete subscription.
+Deleting a subscription also deletes its new items and seen records and cannot be undone; task history and downloaded files are kept.
+
+Scheduled checks
+Scheduled checks run only while the program is open; nothing runs in the background after it is closed.
+When the program is busy, checks wait; after it is opened again, the subscriptions that are due are checked. "Due" in the Schedule column means the time has come but its turn has not.
+A check that fails or is stopped does not clear the new items.
+A subscription checks only the scope you set; when there are more updates than the page limit holds, or a sign-in is needed, content may be missed.
+
+
+History (Library → History)
+
+Every download and collection is recorded here, newest on top. The search box finds tasks by title or link.
+"Continue":
+- A collection task collects only the pages that failed or were not handled; finished pages are not collected again.
+- A download task downloads only the links not yet successful, with the format, resolution and folder of that time; proxy, cookies and Steady mode come from the current settings.
+"View results" (double-click or Enter): a collection task loads its results back into Collect; a download task puts its links back into the link box on Downloads.
+The History "⋯": View results, Continue, Refresh. F5 also refreshes. "Continue" here and "Retry unfinished" on Downloads do not affect each other.
+
+
+Archive downloads
+
+To turn it on: Settings → Downloads → Archive downloads, then choose the Archive folder. It is off by default; while it is off, downloads go to the folder on Downloads as usual.
+When it is on, the folder button on Downloads shows the archive folder; click it to change the folder in Settings.
+Each download is stored in <archive folder>\<site>_<code>\<code>\: the 媒体 folder (media), 资料信息.json (item info) and 阅读说明.txt (readme);
+items that came from Collect also have 网页正文.txt and 网页正文.md (page text); linked transcripts go into the 转写稿 folder (transcripts).
+The site is the domain of the source page (for a collected link the page it was collected from, otherwise the link itself). Both codes are computed from links:
+the first from the source page's link, the second from this item's link; they do not change when the title changes. To find an item by title, use the search box in "Library → Archive".
+Folder and file names inside the archive are always Chinese: they are part of the data format.
+The item info records the original link, source, title, author, description, upload date and the file list; nothing the site did not provide is made up.
+Turning Archive downloads off leaves the existing archive folders as they are.
+"Library → Archive": search by title, author or source; "Open folder" (double-click or Enter).
+The archive "⋯": Open folder, Link transcript…, Refresh. "Link transcript…" copies TXT, SRT, MD or VTT files into the 转写稿 folder.
+The program does no speech-to-text.
+After moving an archive folder by hand, put it back where it was to open its old items directly.
+
+
+Settings
+
+Engine
+- "Check for updates" downloads only stable releases from yt-dlp's official GitHub, checks the SHA-256, and replaces the engine only after confirming the new one runs; on failure the current engine is kept.
+  During an update the button becomes "Stop".
+- "Restore built-in engine" appears only while an updated engine is in use.
+- Daily check (on by default): asks api.github.com for the version number at most once a day; it never downloads or installs anything by itself.
+- FFmpeg / ffprobe and Deno come with the program and are not updated separately; their versions are under "About".
+
+Downloads
+File naming, Archive downloads, Archive folder, Write tags, Embed cover, Skip downloaded before, Steady mode. See above.
+
+New subscriptions
+Media links only, Include existing items, Schedule. See "Subscriptions".
+
+Network
+- Proxy for this session: leave it empty to use the current network; it lasts only for this run and is not saved.
+- YouTube cookies: see "Common problems".
+
+Interface
+- Notify when done: while the window is in the background, download progress shows in the window title, and the taskbar button flashes when the task ends.
+- Watch clipboard: when you come back to the window, offers links not yet added. It never downloads by itself and never records the clipboard content.
+- Appearance: Light, Dark, System.
+- Language: System (Chinese when the Windows display language or regional format is Chinese), 简体中文, English.
+  A new language needs a restart: click "Restart now"; the contents of the link box and of the collect link box are carried over.
+  The names of the default download folder and the default archive folder (下载文件, 资料归档: downloaded files, archive), and the folder and file names inside the archive, do not follow the language: they are always Chinese;
+  downloaded media files are named after their titles, whatever the interface language.
+
+About
+- The versions of the Desktop app, FFmpeg / ffprobe and Deno.
+- "Manual" opens this manual (the Chinese or the English one, by the interface language). The manuals are installed with the program, in _internal\docs.
+
+
+Shortcuts
+
+Ctrl+1 to Ctrl+5   Go to Downloads / Collect / Library / Log / Settings
+Ctrl+V             Paste links (Downloads, when the focus is not in an input box)
+Ctrl+Enter         Start download / Start collecting (in the link box on Downloads or Collect)
+Enter              Start download (Downloads, when the focus is not in an input box)
+Enter              View results / Open folder (History table / Archive table)
+Ctrl+L             Go to the link box (Downloads)
+Ctrl+O             Import TXT… (Downloads)
+Ctrl+Z             Undo edits in the link box on Downloads, including "Clear"
+Ctrl+E             Show in folder: the last saved file (Downloads)
+F4                 Open folder (Downloads)
+F5                 Downloads: Retry unfinished; Library: Refresh
+Ctrl+A             Select all (Collect results table, new items table of a subscription)
+Shift+F10 / Menu key  Open the right-click menu (tables, the link box on Downloads, the log, the selected task row on Downloads)
+Ctrl+C             Copy the selected text in the log
+
+
+Privacy
+
+- The program collects no usage data. The only background network use is the daily check (Settings → Engine), which can be turned off.
+- Clipboard content and the proxy are not saved; of cookies only the file path is saved, and their content never goes into the log (Settings → Interface, Network).
+  The proxy reaches the download engine only for this run, through environment variables, never on the engine's command line.
+- Dynamic collection uses a separate temporary Chrome and does not read your browser's sign-ins or cookies.
+
+
+Where data is kept
+
+Settings, the Unfinished list, the log, an updated engine and temporary content are all in %LOCALAPPDATA%\YtDlpDesktop:
+  settings.json            settings
+  failed-downloads.json    Unfinished list
+  download.log             log (rotated at 3 MB)
+  library.sqlite3          library: history, subscriptions, archive index, download records
+  engines                  updated yt-dlp
+  tmp, work, collect, cache  temporary content, cleaned up automatically
+When the data folder in the program folder has a writable library.sqlite3, the library uses it. When neither can be written, records go only to a temporary file that is deleted when the program closes.
+The default download folder is "下载文件" (downloaded files) in the program folder.
+
+Files that cannot be read are never deleted or overwritten; they are renamed and left in their folder, and the Log page says so in one line:
+  settings.bad.json, failed-downloads.bad-<time>.json, library.bad-<time>.sqlite3, and 资料信息.bad.json in an archive item.
+<time> looks like 20261120-093000; when the name is taken, a time or a number is added. Delete them by hand when you no longer need them.
+To back up: settings.json, failed-downloads.json, the library.sqlite3 in use, the download folder and the archive folder.
+
+
+Upgrading from 1.x
+
+2.0.0 does not read or convert the history, subscriptions and Unfinished list of 1.x. At the first start the old files are renamed and kept where they are, one line each on the Log page:
+  library.sqlite3        → library.bad-<time>.sqlite3 (in its own folder, %LOCALAPPDATA%\YtDlpDesktop or data in the program folder)
+  failed-downloads.json  → failed-downloads.bad-<time>.json
+Then history, subscriptions and the Unfinished list start empty. Downloaded files and archive folders are not touched.
+Settings that are still valid are kept (download folder, archive, switches, appearance and so on); format and resolution go back to their defaults, and the language goes back to "System".
+Subscriptions have to be created again on Collect. The links 1.x had not finished are in failed-downloads.bad-<time>.json: open it in Notepad and copy the links to Downloads.
+Archive items of 1.x do not appear in "Library → Archive"; when the same item is archived again, the old 资料信息.json is renamed to 资料信息.bad.json and the media files are not touched.
+
+
+Common problems
+
+"Could not parse the page", or "Sign in to confirm you're not a bot"
+This is YouTube's temporary check on your current network exit; it usually clears by itself in about 30 minutes. Most of the time cookies are not needed.
+- The other YouTube links of the same task are marked "On hold" and stay in Unfinished; other sites keep downloading.
+- Without cookies, the program schedules retries by itself (after 30 minutes, then 15 and 15 minutes).
+  The task area shows a countdown; you can click "Retry now" or "Cancel".
+- Switching to another network exit (for example another proxy node) usually works too.
+
+To continue right away: use YouTube cookies
+1. In Chrome or Edge, install the extension "Get cookies.txt LOCALLY" that the yt-dlp documentation recommends.
+2. Open a private (incognito / InPrivate) window, sign in to YouTube (a spare account is better), open https://www.youtube.com/robots.txt, export cookies.txt, and close the private window.
+3. Settings → Network → YouTube cookies: click "Choose…", select this file, then retry.
+The file must be in Netscape format (its first line is "# Netscape HTTP Cookie File").
+Cookies work like a sign-in; never share them. The program saves only the file path. Export again when they expire; click "Clear" to stop using them.
+
+Always "Waiting"
+- Waiting ten-odd seconds: the Steady mode pause, which can be turned off in Settings.
+- Waiting several minutes: the cool-down after a site's rate limit (HTTP 429); see "Download pauses and rate limits". Turning Steady mode off does not remove it.
+Both waits can be interrupted with "Stop"; links not finished stay in Unfinished.
+
+Download failed with the reason "Page not found or access denied"
+The site answered 403, 404 or 410: the link is dead, needs a sign-in, or is limited to some regions.
+
+Suddenly many sites fail
+After a site changes, a newer yt-dlp is needed. Go to Settings → Engine and click "Check for updates".
+
+
+Bundled components and source
+
+yt-dlp, FFmpeg / ffprobe and Deno all come from their official upstream release pages. In the Releases zip, THIRD-PARTY.txt in the program folder lists every bundled component's version, license, source address and where its license text is (most are in _internal\vendor\licenses). FFmpeg is a GPL build; where its source and build scripts are is written in THIRD-PARTY.txt.
+Source: https://github.com/Andy-vortex/ytdlp-desktop (MIT license).
